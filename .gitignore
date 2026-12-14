@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+data/
+build/
+dist/
+*.spec
+
+# private: phone photos (may carry location data) and local tool state
+.incoming/
+.impeccable/
+.claude/settings.local.json

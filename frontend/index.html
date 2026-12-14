@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slotcar Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong class="logo">SLOTCAR <span>MANAGER</span></strong>
+    <nav id="tabs">
+      <button data-tab="race" class="active">Rennen</button>
+      <button data-tab="calib">Kalibrierung</button>
+      <button data-tab="drivers">Fahrer</button>
+      <button data-tab="cars">Autos</button>
+      <button data-tab="tracks">Strecken</button>
+      <button data-tab="stats">Statistik</button>
+      <button data-tab="voice">Kommentator</button>
+    </nav>
+    <div class="status">
+      <span id="link" class="pill">…</span>
+      <details id="sound">
+        <summary>Ton</summary>
+        <div class="popup">
+          <label class="check"><input type="checkbox" id="tts-on"> Sprachausgabe</label>
+          <label>Browser-Stimme<select id="tts-voice"></select></label>
+        </div>
+      </details>
+      <button id="quit" data-act="quit" hidden
+        data-confirm="App beenden? Ein laufendes Rennen wird nicht gespeichert.">Beenden</button>
+    </div>
+  </header>
+
+  <div id="lights" hidden aria-live="assertive">
+    <div class="lamps"><i></i><i></i><i></i><i></i><i></i></div>
+    <p></p>
+  </div>
+
+  <main>
+    <section id="race">
+      <div id="setup">
+        <div class="bar" id="race-options"></div>
+        <div class="slots" id="slots"></div>
+        <div class="bar">
+          <button class="primary big" data-act="race-start">Rennen starten</button>
+          <button data-act="apply-settings">Werte auf Bahn übertragen</button>
+          <button data-act="start-button">Bahn Start/Stop</button>
+        </div>
+      </div>
+
+      <div id="live" hidden>
+        <div class="strip">
+          <div id="live-head"></div>
+          <div class="bar tight" id="live-controls"></div>
+        </div>
+        <div class="race-grid">
+          <div>
+            <div class="tower-row tower-head">
+              <span>Pos</span><span>Fahrer</span><span>Werte</span><span>Abstand</span><span class="wide">Intervall</span>
+              <span>Runde läuft</span><span>Letzte</span><span class="wide">Beste</span><span>Rd.</span>
+            </div>
+            <ol id="tower"></ol>
+            <div class="crash-bar" id="live-crash"></div>
+          </div>
+          <aside>
+            <figure id="ring-box">
+              <svg id="ring" viewBox="0 0 320 180" role="img" aria-label="Geschätzte Position der Autos auf der Runde">
+                <path id="ring-path" d="M160 160 H80 A70 70 0 0 1 80 20 H240 A70 70 0 0 1 240 160 Z"/>
+                <line x1="160" y1="147" x2="160" y2="173"/>
+                <g id="ring-dots"></g>
+              </svg>
+              <figcaption>Position auf der Runde, geschätzt</figcaption>
+            </figure>
+            <ol id="ticker" aria-live="polite"></ol>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="calib" hidden>
+      <div id="calib-setup"></div>
+      <div id="calib-live"></div>
+      <div id="calib-result"></div>
+    </section>
+
+    <section id="drivers" hidden></section>
+    <section id="cars" hidden></section>
+    <section id="tracks" hidden></section>
+    <section id="stats" hidden></section>
+    <section id="voice" hidden></section>
+  </main>
+
+  <div id="toast" role="status"></div>
+  <script src="sound.js"></script>
+  <script src="commentator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

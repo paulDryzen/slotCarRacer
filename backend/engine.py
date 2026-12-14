@@ -1,0 +1,412 @@
+"""Race and calibration logic. No I/O: it consumes CU data and queues
+`commands` (for the CU) and `events` (for the browser)."""
+
+from bisect import bisect_right
+from datetime import datetime
+from statistics import median, quantiles
+
+MIN_LAP_MS = 1500
+FINISH_GRACE_S = 30
+FUEL_LOW = 3
+GREEN = (0, 7)  # start light values with power on the track
+OUTLIER = 1.25  # calibration: laps slower than median * OUTLIER are ignored
+
+
+def clean_laps(laps: list[int]) -> list[int]:
+    if not laps:
+        return []
+    limit = median(laps) * OUTLIER
+    return [lap for lap in laps if lap <= limit]
+
+
+def behind(ahead: dict, entry: dict) -> tuple[int | None, int]:
+    """(ms, laps) that `entry` was behind `ahead` when it last crossed the line.
+
+    marks[n] is the CU time at which an entry had completed n laps.
+    """
+    n = len(entry["laps"])
+    if not n or len(ahead["marks"]) <= n:
+        return None, 0
+    crossed = entry["marks"][n]
+    laps_down = bisect_right(ahead["marks"], crossed) - 1 - n
+    if laps_down >= 1:
+        return None, laps_down
+    return crossed - ahead["marks"][n], 0
+
+
+class Engine:
+    def __init__(self):
+        self.phase = "idle"  # idle, arming, countdown, running, finishing, finished
+        self.lights = 0
+        self.paused = False
+        self.race = None
+        self.entries = {}  # controller address (0..5) -> entry
+        self.calib = None
+        self.commands = []
+        self.events = []
+        self.result = None  # finished race waiting to be saved
+        self.calib_runs = []  # finished calibration runs waiting to be saved
+        self.dirty = True
+        self._last_timer = None
+        self._presses = 0
+        self._last_press = 0.0
+        self._green_at = 0.0
+        self._paused_at = None
+        self._finish_deadline = None
+
+    @property
+    def busy(self) -> bool:
+        return self.calib is not None or self.phase in ("arming", "countdown", "running", "finishing")
+
+    def emit(self, kind, **data):
+        self.events.append({"kind": kind, **data})
+
+    # ---- race control -------------------------------------------------
+
+    def start_race(self, config: dict, entries: list[dict]):
+        """config: track_id, track_name, mode, target, fuel_enabled, timeout_factor."""
+        if self.busy:
+            raise ValueError("Es läuft schon ein Rennen oder eine Kalibrierung")
+        self.race = {**config, "started_at": datetime.now()}
+        self.entries = {
+            e["controller"] - 1: {
+                **e, "laps": [], "incidents": [], "last_ts": None, "sectors": {},
+                "crash": False, "pitted": False, "interrupted": False, "crash_count": 0,
+                "pit_stops": 0, "in_pit": False, "fuel_level": 15, "fuel_warned": False,
+                "finished": False, "best": None, "lap_started": None, "marks": [],
+            }
+            for e in entries
+        }
+        self.phase, self.paused, self.result = "arming", False, None
+        self._presses, self._last_press = 0, 0.0
+        self._paused_at, self._finish_deadline, self._last_timer = None, None, None
+        self.commands.append(("reset",))
+        self.dirty = True
+
+    def abort_race(self):
+        self.phase, self.race, self.entries = "idle", None, {}
+        self.dirty = True
+
+    def press_start(self):
+        """Same as the START button on the CU (pause / resume)."""
+        self.commands.append(("start",))
+
+    def report_crash(self, controller: int):
+        entry = self.entries.get(controller - 1)
+        if self.phase not in ("running", "finishing") or not entry or entry["finished"] or entry["crash"]:
+            return
+        entry["crash"] = True
+        self._add_incident(entry, "manual")
+
+    def _add_incident(self, entry, detection):
+        entry["crash_count"] += 1
+        entry["incidents"].append(
+            {"lap_number": len(entry["laps"]) + 1, "detection_type": detection, "timestamp": datetime.now()}
+        )
+        order = self.standings()
+        self.emit("crash", driver=entry.get("say", entry["name"]), detection=detection,
+                  count=entry["crash_count"], leader=len(order) > 1 and order[0] is entry and bool(entry["laps"]))
+        self.dirty = True
+
+    def finish_race(self, now: float):
+        if self.phase not in ("running", "finishing"):
+            return
+        order = self.standings()
+        results = []
+        for position, e in enumerate(order, start=1):
+            results.append({
+                "controller_id": e["controller"], "driver_id": e["driver_id"], "car_id": e["car_id"],
+                "name": e["name"], "car": e["car"], "final_position": position,
+                "total_laps": len(e["laps"]), "total_time_ms": sum(lap["lap_time_ms"] for lap in e["laps"]),
+                "best_lap_ms": e["best"], "crash_count": e["crash_count"], "pit_stops": e["pit_stops"],
+                "laps": e["laps"], "incidents": e["incidents"],
+            })
+        self.result = {
+            **self.race, "ended_at": datetime.now(), "entries": results,
+            "winner_driver_id": results[0]["driver_id"] if results[0]["total_laps"] else None,
+        }
+        self.phase, self.paused = "finished", False
+        fastest = min((r for r in results if r["best_lap_ms"]), key=lambda r: r["best_lap_ms"], default=None)
+        crasher = max(results, key=lambda r: r["crash_count"])
+        spoken = {e["controller"]: e.get("say", e["name"]) for e in order}
+        margin = behind(order[0], order[1])[0] if len(order) > 1 else None
+        self.emit(
+            "race_end",
+            podium=[spoken[r["controller_id"]] for r in results if r["total_laps"]][:3],
+            fastest=fastest and {"driver": spoken[fastest["controller_id"]], "car": fastest["car"],
+                                 "ms": fastest["best_lap_ms"]},
+            crasher=spoken[crasher["controller_id"]] if crasher["crash_count"] else None,
+            last=spoken[results[-1]["controller_id"]] if len(results) > 1 else None,
+            margin_ms=margin,
+        )
+        self.dirty = True
+
+    def standings(self) -> list[dict]:
+        """Most laps first; on equal laps whoever crossed the line earlier."""
+        return sorted(
+            self.entries.values(),
+            key=lambda e: (-len(e["laps"]), e["last_ts"] if e["laps"] else float("inf"), e["controller"]),
+        )
+
+    # ---- input from the CU --------------------------------------------
+
+    def on_data(self, data, now: float):
+        if hasattr(data, "sector"):
+            if data != self._last_timer:  # the CU may repeat a message
+                self._last_timer = data
+                self._on_timer(data, now)
+        elif data is not None:
+            self._on_status(data, now)
+        self.tick(now)
+
+    def _on_status(self, status, now):
+        if status.start != self.lights:
+            self.lights = status.start
+            self.dirty = True
+            if self.lights >= 8 and self.phase in ("countdown", "running"):
+                self.emit("false_start")
+
+        if self.phase == "arming" and 2 <= self.lights <= 6:
+            self.phase = "countdown"
+            self.emit("countdown")
+            self.dirty = True
+        elif self.phase == "countdown" and self.lights in GREEN:
+            self.phase, self._green_at = "running", now
+            for e in self.entries.values():
+                e["lap_started"] = now
+            self.emit("race_start", track=self.race["track_name"])
+            self.dirty = True
+
+        if self.phase in ("running", "finishing"):
+            paused = self.lights not in GREEN
+            if paused and not self.paused:
+                self._paused_at = now
+                for e in self.entries.values():
+                    e["interrupted"] = True
+            elif not paused and self.paused:
+                gap = now - self._paused_at
+                self._green_at += gap
+                if self._finish_deadline:
+                    self._finish_deadline += gap
+            self.paused = paused
+
+        for address, e in self.entries.items():
+            fuel, in_pit = status.fuel[address], status.pit[address]
+            if fuel != e["fuel_level"] or in_pit != e["in_pit"]:
+                self.dirty = True
+            if in_pit and not e["in_pit"] and self.phase in ("running", "finishing"):
+                e["pit_stops"] += 1
+                e["pitted"] = True
+            e["fuel_level"], e["in_pit"] = fuel, in_pit
+            if self.race and self.race["fuel_enabled"] and self.phase == "running":
+                if fuel <= FUEL_LOW and not e["fuel_warned"]:
+                    e["fuel_warned"] = True
+                    self.emit("fuel_low", driver=e.get("say", e["name"]))
+                elif fuel >= 8:
+                    e["fuel_warned"] = False
+
+    def _on_timer(self, timer, now):
+        if self.calib:
+            self._calib_timer(timer, now)
+            return
+        e = self.entries.get(timer.address)
+        if self.phase not in ("running", "finishing") or not e or e["finished"]:
+            return
+        if timer.sector != 1:
+            e["sectors"][timer.sector] = timer.timestamp
+            return
+        if e["last_ts"] is None:  # first crossing after the start begins lap 1
+            e["last_ts"], e["lap_started"] = timer.timestamp, now
+            e["marks"].append(timer.timestamp)
+            return
+        ms = timer.timestamp - e["last_ts"]
+        if ms < MIN_LAP_MS:
+            return
+
+        reference = self._reference_lap(e)
+        excused = e["pitted"] or e["interrupted"]
+        if reference and not excused and not e["crash"] and ms > reference * self.race["timeout_factor"]:
+            e["crash"] = True
+            self._add_incident(e, "timeout")
+        valid = not e["crash"] and not excused
+
+        marks = [e["last_ts"], e["sectors"].get(2), e["sectors"].get(3), timer.timestamp]
+        splits = [None, None, None]
+        if marks[1]:
+            splits[0] = marks[1] - marks[0]
+            splits[1] = (marks[2] or marks[3]) - marks[1]
+            if marks[2]:
+                splits[2] = marks[3] - marks[2]
+
+        race_best = min((x["best"] for x in self.entries.values() if x["best"]), default=None)
+        e["laps"].append({
+            "lap_number": len(e["laps"]) + 1, "lap_time_ms": ms, "sector1_ms": splits[0],
+            "sector2_ms": splits[1], "sector3_ms": splits[2], "fuel_level": e["fuel_level"],
+            "is_valid": valid, "had_crash": e["crash"], "timestamp": datetime.now(),
+        })
+        if valid and (e["best"] is None or ms < e["best"]):
+            e["best"] = ms
+            if race_best is not None and ms < race_best:
+                self.emit("best_lap", driver=e.get("say", e["name"]), car=e["car"], ms=ms)
+        e["marks"].append(timer.timestamp)
+        e.update(last_ts=timer.timestamp, lap_started=now, sectors={}, crash=False,
+                 pitted=e["in_pit"], interrupted=self.paused)
+        self.dirty = True
+
+        race = self.race
+        if self.phase == "finishing" or (race["mode"] == "laps" and len(e["laps"]) >= race["target"]):
+            e["finished"] = True
+            if self.phase == "running":
+                self._begin_finishing(now)
+            if all(x["finished"] for x in self.entries.values()):
+                self.finish_race(now)
+
+    def _reference_lap(self, entry):
+        """Typical lap of this driver, else of the whole field. Needs 3 clean laps."""
+        own = [lap["lap_time_ms"] for lap in entry["laps"] if lap["is_valid"]]
+        if len(own) >= 3:
+            return median(own)
+        field = [lap["lap_time_ms"] for e in self.entries.values() for lap in e["laps"] if lap["is_valid"]]
+        return median(field) if len(field) >= 3 else None
+
+    def _begin_finishing(self, now):
+        self.phase = "finishing"
+        self._finish_deadline = now + FINISH_GRACE_S
+        self.emit("last_lap")
+
+    def tick(self, now: float):
+        if self.phase == "arming" and self.lights in (0, 1, 7) and now - self._last_press > 1.5:
+            if self._presses >= 4:
+                self.abort_race()
+                self.emit("error", message="Startampel reagiert nicht. START an der CU prüfen.")
+            else:
+                self._presses += 1
+                self._last_press = now
+                self.commands.append(("start",))
+        elif self.phase == "running" and not self.paused:
+            if self.race["mode"] == "time" and now - self._green_at >= self.race["target"]:
+                self._begin_finishing(now)
+        elif self.phase == "finishing" and not self.paused and now >= self._finish_deadline:
+            self.finish_race(now)
+
+    def elapsed(self, now: float) -> float:
+        if self.phase not in ("running", "finishing"):
+            return 0.0
+        return (self._paused_at if self.paused else now) - self._green_at
+
+    # ---- calibration --------------------------------------------------
+
+    def start_calibration(self, driver: dict, controller: int, cars: list[dict],
+                          track_id: int, laps: int):
+        if self.busy:
+            raise ValueError("Es läuft schon ein Rennen oder eine Kalibrierung")
+        if not cars:
+            raise ValueError("Mindestens ein Auto wählen")
+        self.phase, self.race, self.entries = "idle", None, {}
+        self.calib = {
+            "driver": driver, "controller": controller, "cars": cars, "track_id": track_id,
+            "target": laps, "index": 0, "state": "waiting", "laps": [], "last_ts": None,
+            "lap_started": None,
+        }
+        self._last_timer = None
+        self.dirty = True
+
+    def calibration_ready(self):
+        """The current car is on the track: send its values and start measuring."""
+        c = self.calib
+        if not c or c["state"] != "waiting":
+            return
+        car, address = c["cars"][c["index"]], c["controller"] - 1
+        self.commands.append(("setspeed", address, car["speed"]))
+        self.commands.append(("setbrake", address, car["brake"]))
+        c.update(state="measuring", laps=[], last_ts=None, lap_started=None)
+        self.dirty = True
+
+    def _calib_timer(self, timer, now):
+        c = self.calib
+        if c["state"] != "measuring" or timer.address != c["controller"] - 1 or timer.sector != 1:
+            return
+        if c["last_ts"] is None:
+            c["last_ts"], c["lap_started"] = timer.timestamp, now
+        else:
+            ms = timer.timestamp - c["last_ts"]
+            if ms < MIN_LAP_MS:
+                return
+            c["laps"].append(ms)
+            c["last_ts"], c["lap_started"] = timer.timestamp, now
+            if len(clean_laps(c["laps"])) >= c["target"]:
+                self.calibration_done()
+        self.dirty = True
+
+    def calibration_done(self):
+        """Store the current car (needs 3 clean laps) and move to the next one."""
+        c = self.calib
+        if not c or c["state"] != "measuring":
+            return
+        clean = clean_laps(c["laps"])
+        if len(clean) < 3:
+            raise ValueError("Mindestens 3 saubere Runden nötig")
+        car = c["cars"][c["index"]]
+        low, _, high = quantiles(clean, n=4)
+        self.calib_runs.append({
+            "car_id": car["car_id"], "driver_id": c["driver"]["id"], "track_id": c["track_id"],
+            "speed": car["speed"], "brake": car["brake"], "median_ms": round(median(clean)),
+            "spread_ms": round(high - low), "lap_count": len(clean), "laps": c["laps"],
+        })
+        c["index"] += 1
+        c.update(state="waiting", laps=[], last_ts=None, lap_started=None)
+        if c["index"] >= len(c["cars"]):
+            self.calib = None
+            self.emit("calibration_end")
+        else:
+            self.emit("calibration_next", car=c["cars"][c["index"]]["car"])
+        self.dirty = True
+
+    def cancel_calibration(self):
+        self.calib = None
+        self.dirty = True
+
+    # ---- output -------------------------------------------------------
+
+    def snapshot(self, now: float) -> dict:
+        def running_ms(started):
+            return int((now - started) * 1000) if started else None
+
+        race = None
+        if self.race:
+            rows = []
+            order = self.standings()
+            for position, e in enumerate(order):
+                gap = behind(order[0], e) if position else (None, 0)
+                interval = behind(order[position - 1], e) if position else (None, 0)
+                last = e["laps"][-1] if e["laps"] else None
+                valid = [lap["lap_time_ms"] for lap in e["laps"] if lap["is_valid"]]
+                rows.append({
+                    **{k: e[k] for k in (
+                        "controller", "name", "color", "car", "car_id", "speed", "brake", "crash", "crash_count",
+                        "pit_stops", "in_pit", "fuel_level", "finished", "best")},
+                    "say": e.get("say", e["name"]),
+                    "gap_ms": gap[0], "gap_laps": gap[1], "int_ms": interval[0], "int_laps": interval[1],
+                    "laps": len(e["laps"]),
+                    "last_ms": last and last["lap_time_ms"],
+                    "last_valid": last and last["is_valid"],
+                    "avg_ms": round(sum(valid) / len(valid)) if valid else None,
+                    "current_ms": None if e["finished"] or self.phase == "finished"
+                    else running_ms(e["lap_started"]),
+                })
+            race = {
+                "mode": self.race["mode"], "target": self.race["target"],
+                "fuel_enabled": self.race["fuel_enabled"], "track_name": self.race["track_name"],
+                "elapsed_ms": int(self.elapsed(now) * 1000), "entries": rows,
+            }
+        calib = None
+        if self.calib:
+            c = self.calib
+            calib = {
+                "driver": c["driver"]["name"], "controller": c["controller"], "state": c["state"],
+                "index": c["index"], "target": c["target"], "laps": c["laps"],
+                "clean": len(clean_laps(c["laps"])), "cars": c["cars"],
+                "current_ms": running_ms(c["lap_started"]),
+            }
+        return {"phase": self.phase, "lights": self.lights, "paused": self.paused,
+                "race": race, "calib": calib}

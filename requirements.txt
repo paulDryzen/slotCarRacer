@@ -1,0 +1,6 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+carreralib>=2.0,<3
+bleak>=0.22
+edge-tts>=7.0
