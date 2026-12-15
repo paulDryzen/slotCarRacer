@@ -15,6 +15,9 @@
       <button data-tab="drivers">Fahrer</button>
       <button data-tab="cars">Autos</button>
       <button data-tab="tracks">Strecken</button>
+      <button data-tab="planer">Planer</button>
+      <button data-tab="parts">Schienen</button>
+      <button data-tab="camera">Kamera</button>
       <button data-tab="stats">Statistik</button>
       <button data-tab="voice">Kommentator</button>
     </nav>
@@ -35,13 +38,18 @@
   <div id="lights" hidden aria-live="assertive">
     <div class="lamps"><i></i><i></i><i></i><i></i><i></i></div>
     <p></p>
+    <button hidden data-act="race-restart">Jetzt neu starten</button>
   </div>
 
   <main>
     <section id="race">
       <div id="setup">
         <div class="bar" id="race-options"></div>
-        <div class="slots" id="slots"></div>
+        <div class="setup-grid">
+          <div class="slots" id="slots"></div>
+          <figure id="track-preview" hidden></figure>
+        </div>
+        <div class="panel" id="race-all-cars"></div>
         <div class="bar">
           <button class="primary big" data-act="race-start">Rennen starten</button>
           <button data-act="apply-settings">Werte auf Bahn übertragen</button>
@@ -54,6 +62,7 @@
           <div id="live-head"></div>
           <div class="bar tight" id="live-controls"></div>
         </div>
+        <section id="result" class="panel" aria-live="polite" hidden></section>
         <div class="race-grid">
           <div>
             <div class="tower-row tower-head">
@@ -67,7 +76,7 @@
             <figure id="ring-box">
               <svg id="ring" viewBox="0 0 320 180" role="img" aria-label="Geschätzte Position der Autos auf der Runde">
                 <path id="ring-path" d="M160 160 H80 A70 70 0 0 1 80 20 H240 A70 70 0 0 1 240 160 Z"/>
-                <line x1="160" y1="147" x2="160" y2="173"/>
+                <line id="ring-start" x1="160" y1="147" x2="160" y2="173"/>
                 <g id="ring-dots"></g>
               </svg>
               <figcaption>Position auf der Runde, geschätzt</figcaption>
@@ -86,7 +95,75 @@
 
     <section id="drivers" hidden></section>
     <section id="cars" hidden></section>
-    <section id="tracks" hidden></section>
+    <section id="tracks" hidden>
+      <div id="browser"></div>
+      <h2>Renn-Strecken</h2>
+      <div id="tracks-list"></div>
+    </section>
+    <section id="planer" hidden></section>
+    <section id="parts" hidden>
+      <div class="panel parts-head">
+        <p id="parts-summary"></p>
+        <button class="primary" data-parts="add">Schiene hinzufügen</button>
+      </div>
+      <div id="parts-list"></div>
+      <dialog id="part-dialog" aria-labelledby="part-title">
+        <form id="part-form" method="dialog">
+          <h2 id="part-title">Schiene hinzufügen</h2>
+          <div class="part-form-grid">
+            <div class="part-photo">
+              <div id="part-preview"></div>
+              <div class="bar tight">
+                <label class="file-button"><span id="part-photo-label">Foto aufnehmen oder wählen</span>
+                  <input type="file" id="part-photo" accept="image/*" capture="environment"></label>
+                <button type="button" class="small" id="part-photo-remove" data-parts="photo-remove">Foto entfernen</button>
+              </div>
+              <small class="muted">Ohne Foto zeigt die App eine maßstäbliche Zeichnung.</small>
+            </div>
+            <div class="part-fields">
+              <label>Artikelnummer<input name="art" required maxlength="40" list="part-known" autocomplete="off" placeholder="z. B. 20572"></label>
+              <datalist id="part-known"></datalist>
+              <label>Name<input name="name" required maxlength="80"></label>
+              <label>Im Planer als<select name="plan_type"></select></label>
+              <small class="muted" id="part-type-hint"></small>
+              <label>Anzahl<input name="count" type="number" min="0" max="999" required></label>
+              <label>Notiz<input name="note" maxlength="200" placeholder="z. B. gebraucht gekauft, Kiste 2"></label>
+            </div>
+          </div>
+          <div class="bar tight dialog-buttons">
+            <button type="button" id="part-delete" data-parts="delete">Löschen</button>
+            <span class="spacer"></span>
+            <button type="button" data-parts="cancel">Abbrechen</button>
+            <button class="primary" type="submit">Speichern</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+    <section id="camera" hidden>
+      <div class="panel">
+        <div class="bar tight cam-settings">
+          <label>Kamera<select id="cam-device"></select></label>
+          <label>Qualität<select id="cam-quality"><option value="720">HD 720p</option><option value="1080">Full HD 1080p</option></select></label>
+          <label class="check"><input type="checkbox" id="cam-record"> Rennen automatisch aufnehmen</label>
+          <label class="check"><input type="checkbox" id="cam-replays"> Abflug-Replays zeigen und speichern</label>
+        </div>
+        <div class="bar tight">
+          <button id="cam-toggle" data-cam="toggle" class="primary">Kamera einschalten</button>
+          <button id="cam-full" data-cam="full">Vollbild</button>
+          <button id="cam-rec-btn" data-cam="rec">Jetzt aufnehmen</button>
+          <span id="cam-status" class="muted"></span>
+        </div>
+      </div>
+      <div id="cam-stage-home">
+        <div id="cam-stage" hidden>
+          <canvas id="cam-canvas" width="1280" height="720" aria-label="Kamerabild mit Rennanzeigen"></canvas>
+          <span id="cam-rec" hidden></span>
+          <button class="cam-exit" data-cam="exit">Vollbild beenden</button>
+        </div>
+      </div>
+      <h2>Aufnahmen</h2>
+      <div id="cam-videos"></div>
+    </section>
     <section id="stats" hidden></section>
     <section id="voice" hidden></section>
   </main>
@@ -94,6 +171,8 @@
   <div id="toast" role="status"></div>
   <script src="sound.js"></script>
   <script src="commentator.js"></script>
+  <script src="camera.js"></script>
+  <script src="parts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

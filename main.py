@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import threading
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -35,6 +36,8 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--address", help="BLE-Adresse des AppConnect (sonst Suche)")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--data", type=Path, default=HOME_DIR / "data",
+                        help="Ordner für Datenbank, Bilder und Sätze")
     args = parser.parse_args()
 
     # Otherwise the browser would open on the instance that is already running (e.g. the demo).
@@ -45,7 +48,7 @@ def main():
                      "Dort Strg+C drücken und dann neu starten.")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app = create_app(HOME_DIR / "data", BUNDLE_DIR / "frontend", args.demo, args.address,
+    app = create_app(args.data, BUNDLE_DIR / "frontend", args.demo, args.address,
                      prepare_voice=True)
 
     url = f"http://localhost:{args.port}"
@@ -65,4 +68,17 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException as exc:
+        stopped = isinstance(exc, KeyboardInterrupt) or (
+            isinstance(exc, SystemExit) and not isinstance(exc.code, str))
+        if not FROZEN or stopped:
+            raise
+        # A double-clicked .exe closes its window at once: keep the message readable.
+        if isinstance(exc, SystemExit):
+            print(exc.code)
+        else:
+            traceback.print_exc()
+        input("\nEnter zum Schließen ")
+        sys.exit(1)

@@ -45,14 +45,20 @@ Beenden: Knopf **Beenden** oben rechts (nur am PC) oder `Strg+C` im Terminal.
 | `--lan` | auch für Tablet im selben WLAN. Ohne Passwort, nur im Heimnetz nutzen. Windows fragt ggf. nach der Firewall-Freigabe |
 | `--address AA:BB:CC:DD:EE:FF` | AppConnect direkt ansprechen statt suchen |
 | `--port 8080` | anderer Port |
+| `--data D:\Carrera\data` | anderer Datenordner (z. B. auf einem Netzlaufwerk) |
 
 Echte Daten liegen in `data/carrera.db`. Zum Sichern einfach die Datei kopieren.
 
 ## Rennen
 
-1. Unter **Fahrer**, **Autos**, **Strecken** eure Daten anlegen.
-2. Unter **Rennen** je Regler Fahrer und Auto wählen.
+1. Unter **Fahrer**, **Autos**, **Strecken** eure Daten anlegen. Jedes Auto bekommt den Regler, auf den es
+   codiert ist. Die Farbe in allen Anzeigen kommt vom Regler bzw. Auto, nur der Fahrer wechselt.
+2. Unter **Rennen** je Regler den Fahrer wählen.
 3. **Rennen starten**. Speed und Bremse werden vorher an die Bahn gesendet.
+
+Modi: Rundenrennen, Zeitrennen und „Ich bin zu blöd zum Fahren“ (die drei langsamsten Runden je Fahrer
+zählen nicht). Bei einem **Fehlstart** startet nach 30 s automatisch ein neuer Countdown.
+Speed, Bremse und Tank lassen sich mit **Alle Autos** auf einmal setzen, ebenso die letzte Kalibrierung.
 
 ### Live-Ansicht
 
@@ -73,6 +79,29 @@ Position (die CU meldet Autos nur an der Ziellinie).
 - Angesagt wird der „Ansage-Name“ (unter **Fahrer** änderbar, falls ein Name anders klingen soll).
 
 Unfälle: automatisch, wenn eine Runde länger als Schnitt × 1,6 dauert, oder per Button bzw. Taste `1`–`6`.
+
+## Streckenplaner und Schienen
+
+Der Reiter **Planer** erzeugt maßstäbliche Streckenlayouts, die geschlossen sind und in den Raum passen
+(Rechteck oder L-Form, bis zu 3 Brücken), mit Bauanleitung als PDF oder HTML. Jede erzeugte Strecke wird
+gespeichert; unter **Strecken** lassen sie sich durchsuchen, mit ★ als Favorit markieren und für Rennen übernehmen.
+
+Unter **Schienen** steht der eigene Bestand: das Set als Grundlage, weitere Schienen mit Artikelnummer, Anzahl,
+Notiz und Foto (am Tablet direkt mit der Kamera). Jede Schiene zählt als eines der 16 Planer-Teile mit gleichen
+Maßen, oder als „nicht planbar“ (Zubehör). Der Planer plant mit der Summe je Teil. Bekannte Carrera-Nummern
+füllen Name und Typ selbst aus.
+
+Der Streckenplaner (`streckenplaner/`) stammt vom Sohn des Autors und wurde für die App erweitert.
+
+## Kamera
+
+Unter **Kamera** zeigt die App eine Webcam mit Overlays: Positionen, Runde oder Restzeit, Flagge, Startampel,
+schnellste Runde, Sieger und den Text des Kommentators. **Vollbild** geht auch aus dem laufenden Rennen.
+
+- Rennen werden automatisch aufgenommen (Start mit dem Countdown, Ende kurz nach dem Ergebnis), dazu „Jetzt
+  aufnehmen“ von Hand. Die Videos liegen in `data/videos` und stehen in der **Statistik** beim jeweiligen Rennen.
+- Bei einem Abflug läuft ein **Replay** als Bild im Bild und wird als eigenes Video gespeichert.
+- Ohne Kamera gibt es ein Testbild mit der Strecke und den Autos.
 
 ## Autos angleichen (Kalibrierung)
 
@@ -104,6 +133,9 @@ Offizielle Carrera-App vorher schließen: der AppConnect nimmt nur eine Verbindu
 - Sektorzeiten nur mit Check Lane.
 - „Tanken“ schaltet nur Anzeige und Warnung ein. Den Tankmodus selbst stellt man an der CU ein, dafür braucht es die Boxengasse.
 - Rennen werden beim Ende gespeichert. Wird die App vorher geschlossen, ist das laufende Rennen weg.
+- Kamera nur im Browser des PCs, an dem sie steckt (`http://localhost`), nicht am Tablet. Ton und Kommentator
+  sind nicht in den Videos. Das Fenster darf nicht minimiert werden. Rund 20 MB je Minute bei 720p.
+- Der Planer kann nur Schienen mit bekannten Maßen einbauen (keine Spurwechselkurven, Schikanen usw.).
 - Sprachausgabe: je Gerät ein-/ausschaltbar. Auf dem Tablet ist sie anfangs aus. Ton gibt es erst nach einem Klick in die Seite.
 
 ## Tests
@@ -122,8 +154,9 @@ Kompletter Durchlauf über die HTTP-Schnittstelle (ca. 1 Minute, braucht zusätz
 
 ```
 main.py            Start
-backend/           db, hardware (BLE + Simulation), engine (Rennlogik), tuning, stats, app (API)
-frontend/          Oberfläche ohne Build-Schritt
+backend/           db, hardware (BLE + Simulation), engine (Rennlogik), tuning, stats, parts (Schienen), app (API)
+frontend/          Oberfläche ohne Build-Schritt (camera.js, parts.js, planer-bridge.js für den Planer)
+streckenplaner/    Streckenplaner (Web-Anwendung, läuft unter /planer/)
 tests/
 ```
 

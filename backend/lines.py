@@ -177,6 +177,11 @@ DEFAULT_LINES = {
         Letzte Meter! Jetzt oder nie!
         Die karierte Flagge! Bitte nicht kurz vor dem Ziel noch Unsinn machen!
     """),
+    "forgive": _block("""
+        Und jetzt wird gestrichen! Alle Ausrutscher sind vergessen.
+        Die drei schlechtesten Runden verschwinden. Was für ein Glück für euch!
+        Gnade vor Recht: Die langsamsten Runden zählen nicht!
+    """),
     "win": _block("""
         Und {name} gewinnt! Was für eine Show! Kniet nieder!
         Sieg für {name}! Das wird jetzt wochenlang erzählt!

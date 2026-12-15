@@ -86,6 +86,7 @@ const commentator = {
       case "race_end": {
         const [first, second] = e.podium;
         if (!first) return false;
+        if (e.struck) this.say(this.line("forgive"), { keep: true });
         this.say(this.line("win", { name: first }), { effect: "fanfare", keep: true });
         /* one clip per sentence, so each can come from the prepared ones */
         const [, , third] = e.podium;
@@ -113,7 +114,8 @@ const commentator = {
     this.order = order;
 
     const leader = race.entries[0];
-    if (!this.halfway && race.mode === "laps" && race.target >= 6 && leader?.laps >= Math.ceil(race.target / 2)) {
+    const most = Math.max(...race.entries.map((e) => e.laps));
+    if (!this.halfway && race.mode !== "time" && race.target >= 6 && most >= Math.ceil(race.target / 2)) {
       this.halfway = this.say(this.line("halfway"), { routine: true });
     }
     /* a clearly slow lap that was not already counted as a crash */
@@ -174,8 +176,8 @@ const commentator = {
     const clean = race.entries.find((e) => e.laps >= 8 && !e.crash_count);
     if (clean) add("clean", "clean", { name: clean.say });
     /* only the round numbers the server prepares (NUMBERS in voice.py) */
-    const left = race.target - first.laps;
-    if (race.mode === "laps" && [2, 3, 5, 10, 15, 20].includes(left)) add("left", "left", { left });
+    const left = race.target - Math.max(...race.entries.map((e) => e.laps));
+    if (race.mode !== "time" && [2, 3, 5, 10, 15, 20].includes(left)) add("left", "left", { left });
     add("filler", "filler", {});
 
     const [topic, group, values] = options[Math.floor(Math.random() * options.length)];

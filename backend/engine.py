@@ -8,8 +8,10 @@ from statistics import median, quantiles
 MIN_LAP_MS = 1500
 FINISH_GRACE_S = 30
 FUEL_LOW = 3
+FALSE_START_WAIT = 30  # seconds after a false start until the next countdown
 GREEN = (0, 7)  # start light values with power on the track
 OUTLIER = 1.25  # calibration: laps slower than median * OUTLIER are ignored
+STRIKE = 3  # mode "forgive": this many slowest laps per driver do not count
 
 
 def clean_laps(laps: list[int]) -> list[int]:
@@ -17,6 +19,13 @@ def clean_laps(laps: list[int]) -> list[int]:
         return []
     limit = median(laps) * OUTLIER
     return [lap for lap in laps if lap <= limit]
+
+
+def score(entry: dict) -> tuple[list[int], list[int]]:
+    """(counted, struck) lap times of mode "forgive". At least one lap always counts."""
+    times = sorted(lap["lap_time_ms"] for lap in entry["laps"])
+    keep = max(len(times) - STRIKE, min(len(times), 1))
+    return times[:keep], times[keep:]
 
 
 def behind(ahead: dict, entry: dict) -> tuple[int | None, int]:
@@ -36,7 +45,7 @@ def behind(ahead: dict, entry: dict) -> tuple[int | None, int]:
 
 class Engine:
     def __init__(self):
-        self.phase = "idle"  # idle, arming, countdown, running, finishing, finished
+        self.phase = "idle"  # idle, arming, countdown, false_start, running, finishing, finished
         self.lights = 0
         self.paused = False
         self.race = None
@@ -53,10 +62,12 @@ class Engine:
         self._green_at = 0.0
         self._paused_at = None
         self._finish_deadline = None
+        self._grid = []  # the entries as handed to start_race, for a restart
+        self._restart_at = None
 
     @property
     def busy(self) -> bool:
-        return self.calib is not None or self.phase in ("arming", "countdown", "running", "finishing")
+        return self.calib is not None or self.phase in ("arming", "countdown", "false_start", "running", "finishing")
 
     def emit(self, kind, **data):
         self.events.append({"kind": kind, **data})
@@ -67,7 +78,14 @@ class Engine:
         """config: track_id, track_name, mode, target, fuel_enabled, timeout_factor."""
         if self.busy:
             raise ValueError("Es läuft schon ein Rennen oder eine Kalibrierung")
+        if config["mode"] == "forgive" and config["target"] <= STRIKE:
+            raise ValueError(f"In diesem Modus braucht es mindestens {STRIKE + 1} Runden")
         self.race = {**config, "started_at": datetime.now()}
+        self._grid = entries
+        self._arm()
+
+    def _arm(self):
+        """Fresh entries, then press START until the countdown runs."""
         self.entries = {
             e["controller"] - 1: {
                 **e, "laps": [], "incidents": [], "last_ts": None, "sectors": {},
@@ -75,13 +93,20 @@ class Engine:
                 "pit_stops": 0, "in_pit": False, "fuel_level": 15, "fuel_warned": False,
                 "finished": False, "best": None, "lap_started": None, "marks": [],
             }
-            for e in entries
+            for e in self._grid
         }
         self.phase, self.paused, self.result = "arming", False, None
         self._presses, self._last_press = 0, 0.0
         self._paused_at, self._finish_deadline, self._last_timer = None, None, None
+        self._restart_at = None
         self.commands.append(("reset",))
         self.dirty = True
+
+    def restart_now(self):
+        """After a false start: do not wait for the rest of the pause."""
+        if self.phase == "false_start":
+            self._arm()
+            self.emit("restart")
 
     def abort_race(self):
         self.phase, self.race, self.entries = "idle", None, {}
@@ -105,19 +130,22 @@ class Engine:
         )
         order = self.standings()
         self.emit("crash", driver=entry.get("say", entry["name"]), detection=detection,
+                  controller=entry["controller"], lap=len(entry["laps"]) + 1,
                   count=entry["crash_count"], leader=len(order) > 1 and order[0] is entry and bool(entry["laps"]))
         self.dirty = True
 
     def finish_race(self, now: float):
         if self.phase not in ("running", "finishing"):
             return
-        order = self.standings()
+        order = self.standings(final=True)
+        forgive = self.race["mode"] == "forgive"
         results = []
         for position, e in enumerate(order, start=1):
             results.append({
                 "controller_id": e["controller"], "driver_id": e["driver_id"], "car_id": e["car_id"],
                 "name": e["name"], "car": e["car"], "final_position": position,
-                "total_laps": len(e["laps"]), "total_time_ms": sum(lap["lap_time_ms"] for lap in e["laps"]),
+                "total_laps": len(e["laps"]),
+                "total_time_ms": sum(score(e)[0] if forgive else (lap["lap_time_ms"] for lap in e["laps"])),
                 "best_lap_ms": e["best"], "crash_count": e["crash_count"], "pit_stops": e["pit_stops"],
                 "laps": e["laps"], "incidents": e["incidents"],
             })
@@ -129,7 +157,9 @@ class Engine:
         fastest = min((r for r in results if r["best_lap_ms"]), key=lambda r: r["best_lap_ms"], default=None)
         crasher = max(results, key=lambda r: r["crash_count"])
         spoken = {e["controller"]: e.get("say", e["name"]) for e in order}
-        margin = behind(order[0], order[1])[0] if len(order) > 1 else None
+        margin = None
+        if len(order) > 1:
+            margin = self._gap(order[0], order[1], final=True)[0]
         self.emit(
             "race_end",
             podium=[spoken[r["controller_id"]] for r in results if r["total_laps"]][:3],
@@ -138,15 +168,38 @@ class Engine:
             crasher=spoken[crasher["controller_id"]] if crasher["crash_count"] else None,
             last=spoken[results[-1]["controller_id"]] if len(results) > 1 else None,
             margin_ms=margin,
+            struck=STRIKE if forgive else 0,
         )
         self.dirty = True
 
-    def standings(self) -> list[dict]:
-        """Most laps first; on equal laps whoever crossed the line earlier."""
+    def standings(self, final: bool = False) -> list[dict]:
+        """Most laps first; on equal laps whoever crossed the line earlier.
+
+        Mode "forgive" ranks by time without the slowest laps: during the race by
+        the average of the counted laps, in the result by their sum.
+        """
+        if self.race and self.race["mode"] == "forgive":
+            def key(e):
+                counted = score(e)[0]
+                return (not counted, -len(e["laps"]) if final else 0,
+                        sum(counted) / len(counted) if counted else 0, e["controller"])
+            return sorted(self.entries.values(), key=key)
         return sorted(
             self.entries.values(),
             key=lambda e: (-len(e["laps"]), e["last_ts"] if e["laps"] else float("inf"), e["controller"]),
         )
+
+    def _gap(self, ahead: dict, entry: dict, final: bool) -> tuple[int | None, int]:
+        """(ms, laps) from `entry` to `ahead`, in the terms the ranking uses."""
+        if self.race["mode"] != "forgive":
+            return behind(ahead, entry)
+        a, b = score(ahead)[0], score(entry)[0]
+        if not a or not b:
+            return None, 0
+        if not final:  # projected to the end of the race at the current pace
+            return round((sum(b) / len(b) - sum(a) / len(a)) * (self.race["target"] - STRIKE)), 0
+        laps_down = len(ahead["laps"]) - len(entry["laps"])
+        return (None, laps_down) if laps_down else (sum(b) - sum(a), 0)
 
     # ---- input from the CU --------------------------------------------
 
@@ -163,8 +216,10 @@ class Engine:
         if status.start != self.lights:
             self.lights = status.start
             self.dirty = True
-            if self.lights >= 8 and self.phase in ("countdown", "running"):
-                self.emit("false_start")
+            no_lap_yet = not any(e["laps"] for e in self.entries.values())
+            if self.lights >= 8 and (self.phase == "countdown" or (self.phase == "running" and no_lap_yet)):
+                self.phase, self._restart_at = "false_start", now + FALSE_START_WAIT
+                self.emit("false_start", wait=FALSE_START_WAIT)
 
         if self.phase == "arming" and 2 <= self.lights <= 6:
             self.phase = "countdown"
@@ -254,9 +309,10 @@ class Engine:
         self.dirty = True
 
         race = self.race
-        if self.phase == "finishing" or (race["mode"] == "laps" and len(e["laps"]) >= race["target"]):
+        if self.phase == "finishing" or (race["mode"] != "time" and len(e["laps"]) >= race["target"]):
             e["finished"] = True
-            if self.phase == "running":
+            # "forgive" waits for everyone: no flag and no time limit
+            if self.phase == "running" and race["mode"] != "forgive":
                 self._begin_finishing(now)
             if all(x["finished"] for x in self.entries.values()):
                 self.finish_race(now)
@@ -275,7 +331,10 @@ class Engine:
         self.emit("last_lap")
 
     def tick(self, now: float):
-        if self.phase == "arming" and self.lights in (0, 1, 7) and now - self._last_press > 1.5:
+        if self.phase == "false_start" and now >= self._restart_at:
+            self._arm()
+            self.emit("restart")
+        elif self.phase == "arming" and not 2 <= self.lights <= 6 and now - self._last_press > 1.5:
             if self._presses >= 4:
                 self.abort_race()
                 self.emit("error", message="Startampel reagiert nicht. START an der CU prüfen.")
@@ -375,10 +434,12 @@ class Engine:
         race = None
         if self.race:
             rows = []
-            order = self.standings()
+            final = self.phase == "finished"
+            order = self.standings(final)
             for position, e in enumerate(order):
-                gap = behind(order[0], e) if position else (None, 0)
-                interval = behind(order[position - 1], e) if position else (None, 0)
+                gap = self._gap(order[0], e, final) if position else (None, 0)
+                interval = self._gap(order[position - 1], e, final) if position else (None, 0)
+                counted, struck = score(e)
                 last = e["laps"][-1] if e["laps"] else None
                 valid = [lap["lap_time_ms"] for lap in e["laps"] if lap["is_valid"]]
                 rows.append({
@@ -388,6 +449,8 @@ class Engine:
                     "say": e.get("say", e["name"]),
                     "gap_ms": gap[0], "gap_laps": gap[1], "int_ms": interval[0], "int_laps": interval[1],
                     "laps": len(e["laps"]),
+                    "counted_ms": sum(counted) if counted else None,
+                    "struck_ms": struck[::-1],
                     "last_ms": last and last["lap_time_ms"],
                     "last_valid": last and last["is_valid"],
                     "avg_ms": round(sum(valid) / len(valid)) if valid else None,
@@ -395,7 +458,8 @@ class Engine:
                     else running_ms(e["lap_started"]),
                 })
             race = {
-                "mode": self.race["mode"], "target": self.race["target"],
+                "mode": self.race["mode"], "target": self.race["target"], "strike": STRIKE,
+                "track_id": self.race["track_id"], "started_at": self.race["started_at"].isoformat(),
                 "fuel_enabled": self.race["fuel_enabled"], "track_name": self.race["track_name"],
                 "elapsed_ms": int(self.elapsed(now) * 1000), "entries": rows,
             }
@@ -408,5 +472,6 @@ class Engine:
                 "clean": len(clean_laps(c["laps"])), "cars": c["cars"],
                 "current_ms": running_ms(c["lap_started"]),
             }
+        restart_in = max(0, round(self._restart_at - now)) if self.phase == "false_start" else None
         return {"phase": self.phase, "lights": self.lights, "paused": self.paused,
-                "race": race, "calib": calib}
+                "restart_in": restart_in, "race": race, "calib": calib}

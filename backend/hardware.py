@@ -116,9 +116,17 @@ class SimCU:
         pit = tuple(a in self.pit_until for a in range(8))
         return ControlUnit.Status(tuple(int(f) for f in self.fuel), self.lights, 1, pit, 8)
 
+    def false_start(self):
+        """Demo only: somebody pulled the trigger during the countdown."""
+        if self.countdown_at is not None:
+            self.countdown_at = None
+            self.lights = 8
+
     def start(self):
         self._update_lights()
-        if self.lights == 1:
+        if self.lights >= 8:
+            self.lights = 1
+        elif self.lights == 1:
             self.countdown_at = self.clock()
             self.lights = 2
         else:

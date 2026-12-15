@@ -56,8 +56,9 @@ Beim ersten Start gibt es Platzhalter. Die könnt ihr bearbeiten oder löschen.
 
 - **Fahrer:** Name, Farbe und optional ein **Ansage-Name**. Den spricht der Kommentator, falls der Name
   anders klingen soll als er geschrieben wird.
-- **Autos:** Marke, Name, Startnummer sowie Speed, Bremse und Tank.
-- **Strecken:** Name und Länge in Metern. Rekorde werden je Strecke geführt.
+- **Autos:** Marke, Name, Startnummer, Speed, Bremse und Tank sowie der **Regler**, auf den das Auto codiert ist.
+  Die Farbe des Reglers gilt in allen Anzeigen. **Alle Autos** setzt Werte oder die letzte Kalibrierung für alle.
+- **Strecken:** Name und Länge in Metern, oder eine Strecke aus dem Planer übernehmen. Rekorde werden je Strecke geführt.
 
 ### Fotos der Autos
 
@@ -66,8 +67,9 @@ Beim ersten Start gibt es Platzhalter. Die könnt ihr bearbeiten oder löschen.
 
 ## 5. Ein Rennen fahren
 
-1. Unter **Rennen** Strecke und Modus wählen: Rundenrennen oder Zeitrennen.
-2. Je Regler den Haken setzen und Fahrer und Auto wählen. Die Reihenfolge muss zur Codierung der Autos passen.
+1. Unter **Rennen** Strecke und Modus wählen: Rundenrennen, Zeitrennen oder „Ich bin zu blöd zum Fahren“
+   (die drei langsamsten Runden je Fahrer zählen nicht).
+2. Je Regler den Haken setzen und den Fahrer wählen. Das Auto gehört fest zum Regler.
 3. **Rennen starten**. Speed und Bremse werden vorher an die Bahn gesendet, dann läuft die Startampel.
 
 Während des Rennens:
@@ -78,11 +80,15 @@ Während des Rennens:
 | **Werten** | Rennen vorzeitig beenden und speichern |
 | **Abbrechen** | Rennen verwerfen |
 | **TV-Modus** | Große Ansicht ohne Menü, zurück mit `Esc` |
+| **Kamera-Vollbild** | Kamerabild mit Rennanzeigen, zurück mit `Esc` |
 | `1` bis `6` | Abflug für diesen Regler melden |
 
 In der Zeitentafel ist **lila** die schnellste Runde des Rennens und **grün** die persönliche Bestzeit.
 Der Ring zeigt eine **geschätzte** Position, denn die Bahn meldet Autos nur an der Ziellinie. Dauert eine Runde
 deutlich länger als der Schnitt, zählt die App das als Abflug. Die Schwelle steht bei **Unfall ab × Schnitt**.
+
+Bei einem **Fehlstart** zeigt die App einen Countdown und startet nach 30 Sekunden automatisch neu
+(oder sofort mit **Jetzt neu starten**).
 
 ## 6. Autos angleichen
 
@@ -125,9 +131,32 @@ Unter **Kommentator → Stimme** lassen sich natürlicher klingende Stimmen wäh
 ## 8. Statistik
 
 Unter **Statistik** stehen Rennen, Streckenrekorde sowie Auswertungen je Fahrer und Auto. Jedes Rennen lässt
-sich als CSV oder JSON herunterladen.
+sich als CSV oder JSON herunterladen. Gibt es Videos zum Rennen, stehen sie darunter.
 
-## 9. Tablet als zweite Anzeige
+## 9. Streckenplaner
+
+Unter **Planer** Raumgröße (Rechteck oder L-Form) eintragen und **Neue Strecke generieren** drücken. Es kommen
+mehrere Varianten, die garantiert schließen und in den Raum passen. „Komplex“ bringt viele Kurven und Brücken.
+Jede Variante wird gespeichert. Unter **Strecken** findet ihr alle wieder, mit ★ markiert ihr Favoriten.
+Aus einer Strecke lassen sich eine Bauanleitung (PDF/HTML) und eine Rennstrecke machen.
+
+## 10. Schienen
+
+Unter **Schienen** steht euer Bestand. Mit − und + ändert ihr die Anzahl, **Schiene hinzufügen** trägt neue ein:
+Artikelnummer (bekannte füllen Name und Typ selbst aus), Name, „Im Planer als“, Anzahl, Notiz und ein Foto.
+Ohne Foto zeigt die App eine maßstäbliche Zeichnung. Der Planer rechnet mit der Summe je Schienentyp.
+Zubehör wie Boxengasse oder Schikane tragt ihr als „Nicht planbar“ ein.
+
+## 11. Kamera
+
+1. Webcam am PC anschließen und die App dort im Browser öffnen (am Tablet geht die Kamera nicht).
+2. Unter **Kamera** die Kamera wählen und **Kamera einschalten**. Der Browser fragt einmal nach der Erlaubnis.
+3. Rennen werden ab dem Countdown automatisch aufgenommen, Abflüge bekommen ein Replay.
+
+Die Videos liegen in `data\videos`. Ton ist nicht dabei. Das Browserfenster nicht minimieren, solange
+aufgenommen wird.
+
+## 12. Tablet als zweite Anzeige
 
 ```powershell
 .\.venv\Scripts\python.exe main.py --lan
@@ -136,12 +165,12 @@ sich als CSV oder JSON herunterladen.
 Dann am Tablet `http://<IP-Adresse-des-PCs>:8000` öffnen. Die IP-Adresse zeigt `ipconfig`. Es gibt **kein
 Passwort**, also nur im eigenen Heimnetz benutzen.
 
-## 10. Daten sichern
+## 13. Daten sichern
 
-Alles Eigene liegt im Ordner `data`: Fahrer, Rennen, Sprüche und Autofotos. Zum Sichern oder Umziehen den
+Alles Eigene liegt im Ordner `data`: Fahrer, Rennen, Strecken, Sprüche, Autofotos, Schienenfotos und Videos. Zum Sichern oder Umziehen den
 ganzen Ordner kopieren, am besten bei beendeter App.
 
-## 11. Wenn etwas nicht klappt
+## 14. Wenn etwas nicht klappt
 
 | Problem | Lösung |
 |---|---|
@@ -150,6 +179,8 @@ ganzen Ordner kopieren, am besten bei beendeter App.
 | Bahn wird nicht gefunden | Adresse direkt angeben: `main.py --address AA:BB:CC:DD:EE:FF` |
 | Kein Ton | Einmal in die Seite klicken, unter **Ton** die Sprachausgabe einschalten, Lautstärke prüfen. |
 | Online-Stimme schweigt | Internet prüfen. Fällt der Dienst aus, spricht die Browser-Stimme. |
+| Kamera: „darf nicht benutzen“ | In der Adressleiste des Browsers die Kamera erlauben. Die App unter `http://localhost:8000` öffnen. |
+| Kamera: „keine Kamera gefunden“ | Kamera einstecken, andere Programme mit Kamera (Videokonferenz) schließen. |
 | `python` wird nicht gefunden | Python neu installieren und den PATH-Haken setzen, danach das Terminal neu öffnen. |
 
 ### Erste Prüfung an der echten Bahn

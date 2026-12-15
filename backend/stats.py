@@ -107,7 +107,9 @@ def race_detail(s, race_id: int) -> dict | None:
     for e in s.scalars(query):
         laps = s.scalars(select(Lap).where(Lap.race_entry_id == e.id).order_by(Lap.lap_number))
         incidents = s.scalars(select(Incident).where(Incident.race_entry_id == e.id))
-        colour = s.get(Driver, e.driver_id).avatar_color if e.driver_id else "#999999"
+        car = s.get(Car, e.car_id)
+        colour = car.color if car and car.color != "#999999" else (
+            s.get(Driver, e.driver_id).avatar_color if e.driver_id else "#999999")
         entries.append({
             **row(e), "driver": drivers.get(e.driver_id, "Gast"), "car": cars[e.car_id], "color": colour,
             "laps": [row(lap) for lap in laps], "incidents": [row(i) for i in incidents],

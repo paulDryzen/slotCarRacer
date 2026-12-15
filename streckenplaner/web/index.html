@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carrera Streckenplaner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Carrera Streckenplaner <span class="tag">DIGITAL 124</span></h1>
+      <p class="sub">Mix 'n Race Volume 4 (20023632) · Maßstab 1:24 · Schienenbreite 19,8 cm</p>
+    </div>
+  </header>
+
+  <section class="top">
+    <div class="panel">
+      <div class="parts-head">
+        <h2>Stückliste</h2>
+        <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+          <span class="meta" id="invMeta"></span>
+          <button class="link" id="resetInv" type="button">Set-Bestand wiederherstellen</button>
+        </div>
+      </div>
+      <div class="groups" id="groups"></div>
+      <button class="link ownext" id="ownExt" type="button"></button>
+      <div class="exbox">
+        <div class="exhead">
+          <label class="extog" for="exOn"><input id="exOn" type="checkbox"><span><b>Zusatzschienen einplanen</b><small>Der Generator darf Teile verwenden, die nicht im Set sind. Was fehlt, steht danach in der Einkaufsliste.</small></span></label>
+          <span class="meta" id="exMeta"></span>
+        </div>
+        <div class="exlist" id="exList"></div>
+      </div>
+    </div>
+
+    <div class="panel controls">
+      <h2>Verfügbarer Platz</h2>
+      <div class="shape">
+        <div class="seg" role="group" aria-label="Raumform">
+          <button type="button" id="shRect" aria-pressed="true">Rechteck</button>
+          <button type="button" id="shL" aria-pressed="false">L-Form</button>
+        </div>
+        <span class="roomicon" id="roomIcon"></span>
+      </div>
+      <div class="fields">
+        <label class="f" for="inW">Breite (cm)<input id="inW" type="number" min="80" max="3000" step="5" value="400"></label>
+        <label class="f" for="inD">Tiefe (cm)<input id="inD" type="number" min="80" max="3000" step="5" value="250"></label>
+        <div class="lfields" id="lFields" hidden>
+          <label class="f" for="inCw">Aussparung Breite (cm)<input id="inCw" type="number" min="20" max="3000" step="5" value="150"></label>
+          <label class="f" for="inCd">Aussparung Tiefe (cm)<input id="inCd" type="number" min="20" max="3000" step="5" value="100"></label>
+          <label class="f wide" for="inCorner">Fehlende Ecke (wie im Plan)
+            <select id="inCorner"><option value="tr">oben rechts</option><option value="tl">oben links</option><option value="br">unten rechts</option><option value="bl">unten links</option></select>
+          </label>
+          <p class="tolnote wide">Breite × Tiefe ist das ganze Rechteck um das L. Die Aussparung ist das Stück, das fehlt, zum Beispiel eine Ecke mit Schrank oder Bett.</p>
+        </div>
+        <label class="f" for="inBuf">Randpuffer je Seite (cm)<input id="inBuf" type="number" min="0" max="30" step="0.5" value="5"></label>
+        <label class="f" for="inTol">Schließtoleranz (± cm)<input id="inTol" type="number" min="0.5" max="6" step="0.5" value="3"></label>
+      </div>
+      <p class="tolnote">Winkel schließen immer exakt, weil alle Kurven im 15°/30°-Raster liegen. Die ±2° Winkeltoleranz wird damit nie gebraucht.</p>
+      <label class="f" for="inPref">Bevorzugen
+        <select id="inPref">
+          <option value="mix">Abwechslung</option>
+          <option value="long">Möglichst lange Strecke</option>
+          <option value="compact">Kompakte Strecke</option>
+          <option value="complex">Komplex: viele Kurven und Brücken</option>
+        </select>
+      </label>
+      <div class="checks">
+        <label for="inFlat"><input id="inFlat" type="checkbox"><span>Ohne Überführungen (flach)<small>Sonst sind bis zu 3 Brücken erlaubt.</small></span></label>
+        <label for="inSw"><input id="inSw" type="checkbox" checked><span>Alle Weichen einbauen</span></label>
+        <label for="inLbl"><input id="inLbl" type="checkbox" checked><span>Teile im Plan beschriften</span></label>
+      </div>
+      <div class="gen">
+        <button class="btn" id="prev" type="button" title="Vorheriges Layout" aria-label="Vorheriges Layout" disabled>&larr;</button>
+        <button class="btn primary" id="genBtn" type="button">Neue Strecke generieren</button>
+        <button class="btn" id="next" type="button" title="Nächstes Layout" aria-label="Nächstes Layout" disabled>&rarr;</button>
+      </div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="panel plan">
+    <div class="modes" role="group" aria-label="Modus">
+      <button type="button" id="modeGen" aria-pressed="true">Generator</button>
+      <button type="button" id="modeBuild" aria-pressed="false">Selbst bauen</button>
+    </div>
+    <div class="plan-head">
+      <h2 id="planTitle">Bauplan</h2>
+      <div class="legend">
+        <span><i style="background:var(--track)"></i>Schiene mit 2 Slots</span>
+        <span><i style="background:var(--accent)"></i>Weiche / Kreuzung</span>
+        <span><i style="background:repeating-linear-gradient(90deg,var(--curb) 0 4px,var(--curb2) 4px 8px)"></i>Randstreifen</span>
+        <span><i style="background:var(--buffer);border:1px solid var(--line)"></i>Randpuffer</span>
+        <span><i style="background:var(--track-up);box-shadow:0 2px 4px rgba(0,0,0,.4)"></i>Brücke / Rampe</span>
+        <span id="lgBuy" hidden><i style="background:var(--warn)"></i>Zukauf</span>
+      </div>
+    </div>
+    <div class="variants gen-only" id="variants" hidden></div>
+    <div class="build build-only" id="buildBar">
+      <div class="bpal" id="bPal"></div>
+      <div class="brow">
+        <div class="dirsel" role="group" aria-label="Richtung der nächsten Kurve">
+          <span class="lbl">Nächste Kurve</span>
+          <button type="button" id="bDirL" aria-pressed="true">↺ links</button>
+          <button type="button" id="bDirR" aria-pressed="false">rechts ↻</button>
+          <kbd>R</kbd>
+        </div>
+        <span class="bsp"></span>
+        <button class="btn" type="button" id="bUndo" title="Rückgängig (Strg+Z)">↶ Rückgängig</button>
+        <button class="btn" type="button" id="bRedo" title="Wiederholen (Strg+Y)">↷ Wiederholen</button>
+        <button class="btn" type="button" id="bDel" title="Ausgewählte oder letzte Schiene entfernen (Entf)">Entfernen</button>
+        <button class="btn" type="button" id="bCenter" title="Strecke mittig in die Fläche legen">Zentrieren</button>
+        <span class="rotgrp" role="group" aria-label="Strecke drehen">
+          <button class="btn" type="button" id="bRotL" title="Ganze Strecke um 15° gegen den Uhrzeigersinn drehen (Q)" aria-label="Um 15° nach links drehen">↺ 15°</button>
+          <button class="btn" type="button" id="bRot" title="Ganze Strecke um 90° drehen und in die Fläche legen">90°</button>
+          <button class="btn" type="button" id="bRotR" title="Ganze Strecke um 15° im Uhrzeigersinn drehen (E)" aria-label="Um 15° nach rechts drehen">15° ↻</button>
+        </span>
+        <button class="btn" type="button" id="bFromPlan" title="Den aktuellen Generator-Bauplan als Ausgangspunkt nehmen">Bauplan laden</button>
+        <button class="btn" type="button" id="bClear" title="Alles bis auf die Control Unit entfernen">Neu beginnen</button>
+      </div>
+      <div class="hint" id="bHint"></div>
+    </div>
+    <div class="canvas-wrap"><canvas id="cv" aria-label="Maßstäblicher Streckenplan. Klicke auf eine Schiene, um sie auszuwählen."></canvas></div>
+    <div class="build build-only" id="buildOut">
+      <div class="brow">
+        <button class="btn primary" type="button" id="bTest">Strecke prüfen</button>
+        <button class="btn" type="button" id="bComplete">Strecke vollenden</button>
+        <span class="hint" id="bBusy"></span>
+      </div>
+      <div id="bReport"></div>
+    </div>
+    <div class="swap gen-only" id="swapBar" hidden></div>
+    <div class="actions gen-only">
+      <label class="f name" for="saveName">Name für dieses Layout<input id="saveName" type="text" maxlength="60" placeholder="z. B. Wohnzimmer-Acht" autocomplete="off"></label>
+      <button class="btn dark" id="saveBtn" type="button" disabled>Speicher wird geladen …</button>
+      <button class="btn" id="guideBtn" type="button" disabled>Anleitung als PDF</button>
+      <button class="btn" id="guideHtmlBtn" type="button" disabled>als HTML</button>
+      <button class="btn" id="raceBtn" type="button" disabled>Testrennen ▶</button>
+    </div>
+    <div class="act-status" id="actStatus" role="status" aria-live="polite"></div>
+    <div class="stats" id="stats"></div>
+    <div class="buybox gen-only" id="buyBox" hidden></div>
+    <div class="seq"><h3>Bauabfolge ab Control Unit (in Fahrtrichtung)</h3><div class="chips" id="chips"></div></div>
+    <p class="foot" id="footNote">Kürzel wie in der Carrera-Anleitung: D Standardgerade, G 1/4-Gerade, E Kurve 1/60°, F Kurve 2/30°, C Doppelweiche. WL/WR sind die beiden einzelnen Weichen (A/B in der Anleitung). Weichen werden mit 69 cm gerechnet (2 Standardgeraden). Zusatzteile: E30 Kurve 1/30°, K3 Kurve 3/30°, K4 Kurve 4/15°, SF/SK3/SK4 Steilkurven, X Kreuzung, 1/3 Gerade 11,5 cm. Für Brücken wird je Seite eine Rampe von etwa 90 cm eingeplant, die Control Unit bleibt immer flach.</p>
+  </section>
+
+  <section class="panel race gen-only" id="racePanel">
+    <div class="race-head">
+      <h2>Testrennen</h2>
+      <span class="meta" id="raceMeta">KI-Fahrer testen den aktuellen Bauplan unter echten Bedingungen.</span>
+    </div>
+    <div class="race-ctrl">
+      <label class="f" for="rcCars">Fahrer<select id="rcCars"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+      <label class="f" for="rcLaps">Runden<select id="rcLaps"><option>5</option><option selected>10</option><option>20</option><option>50</option></select></label>
+      <label class="f" for="rcGrip">Haftung<select id="rcGrip"><option value="low">niedrig (ohne Magnet)</option><option value="mid" selected>normal</option><option value="high">hoch (mit Magnet)</option></select></label>
+      <label class="f" for="rcSpeed">Tempo<select id="rcSpeed"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+      <div class="race-btns">
+        <button class="btn dark" id="rcStart" type="button">Rennen starten</button>
+        <button class="btn" id="rcPause" type="button" disabled>Pause</button>
+        <button class="btn" id="rcReset" type="button" disabled>Zurücksetzen</button>
+        <button class="btn" id="rcBatch" type="button" title="Simuliert mehrere Rennen im Zeitraffer und wertet sie gemeinsam aus">Schnellanalyse (10 Rennen)</button>
+      </div>
+    </div>
+    <div class="race-body">
+      <div class="canvas-wrap"><canvas id="raceCv" aria-label="Rennsimulation auf dem Bauplan"></canvas></div>
+      <div class="race-side">
+        <table class="lb" id="raceLb"></table>
+        <ul class="feed" id="raceFeed" aria-live="polite"></ul>
+      </div>
+    </div>
+    <div id="raceRes"></div>
+  </section>
+
+  <section class="panel saved">
+    <div class="saved-head"><h2>Gespeicherte Layouts</h2>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <span class="meta" id="savedWhere"></span>
+        <button class="link" id="exportBtn" type="button">Alle exportieren</button>
+        <label class="link" for="importFile" style="cursor:pointer">Importieren<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+      </div>
+    </div>
+    <div class="saved-list" id="savedList"><div class="empty">Gespeicherte Layouts werden geladen …</div></div>
+  </section>
+</div>
+
+<script src="js/01-daten-und-zustand.js"></script>
+<script src="js/02-streckengenerator.js"></script>
+<script src="js/03-geometrie.js"></script>
+<script src="js/04-generieren.js"></script>
+<script src="js/05-darstellung.js"></script>
+<script src="js/06-schienen-tauschen.js"></script>
+<script src="js/07-selbst-bauen.js"></script>
+<script src="js/08-gespeicherte-layouts.js"></script>
+<script src="js/09-bauanleitung.js"></script>
+<script src="js/10-testrennen.js"></script>
+<script src="js/11-bedienung.js"></script>
+</body>
+</html>
