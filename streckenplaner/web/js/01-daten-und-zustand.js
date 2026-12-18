@@ -80,6 +80,18 @@ const TYPES = [{
   exMax: 1,
   sub: '34,5 cm · die Spuren tauschen die Seite'
 }, {
+  id: 'cl', // Slotcar Manager: Check Lane, a straight with a sensor for split times
+  grp: 'g',
+  name: 'Check Lane',
+  sub: 'Zwischenzeit · zählt als D',
+  code: 'CL',
+  kind: 'S',
+  len: 34.5,
+  def: 0,
+  max: 2,
+  slot: 0,
+  art: '30371'
+}, {
   id: 'dw',
   grp: 'w',
   name: 'Doppelweiche',
@@ -306,6 +318,7 @@ const state = {
   tol: 3,
   flat: false,
   allSw: true,
+  even: false,
   labels: true,
   pref: 'mix',
   batch: null,
@@ -318,7 +331,7 @@ const state = {
   hist: [],
   hi: -1
 };
-const SAVE_KEYS = ['W', 'D', 'buf', 'tol', 'flat', 'allSw', 'labels', 'pref', 'shape', 'cw', 'cd', 'corner'];
+const SAVE_KEYS = ['W', 'D', 'buf', 'tol', 'flat', 'allSw', 'even', 'labels', 'pref', 'shape', 'cw', 'cd', 'corner'];
 try {
   const s = JSON.parse(localStorage.getItem(STORE) || 'null');
   if (s) {

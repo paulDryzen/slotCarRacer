@@ -17,6 +17,8 @@ PLAN_TYPES = [
      "kind": "S", "len": 11.5},
     {"id": "x", "group": "Geraden", "name": "Kreuzung", "art": "20517", "default": 0,
      "kind": "S", "len": 34.5, "cross": True},
+    {"id": "cl", "group": "Geraden", "name": "Check Lane (Zwischenzeit)", "art": "30371", "default": 0,
+     "max": 2, "kind": "S", "len": 34.5},
     {"id": "dw", "group": "Weichen", "name": "Doppelweiche", "art": "30347", "default": 1,
      "kind": "W", "len": 69, "side": "both"},
     {"id": "wl", "group": "Weichen", "name": "Weiche links", "art": "30343", "default": 1,

@@ -92,10 +92,13 @@ class SetupIn(BaseModel):
     tune_max: int = Field(ge=5, le=15)
 
 
+class ControllerIn(BaseModel):
+    car_id: int | None = None
+
+
 class CalibrationIn(BaseModel):
     driver_id: int
-    controller: int = Field(ge=1, le=6)
-    car_ids: list[int] = Field(min_length=1)
+    controllers: list[int] = Field(min_length=1, max_length=6)  # measured in this order, each with its fixed car
     track_id: int
     laps: int = Field(15, ge=3, le=100)
     speed: int | None = Field(None, ge=1, le=15)  # None: each car's stored speed
@@ -167,7 +170,7 @@ class Hub:
     """Owns the engine, the CU connection and the connected browsers."""
 
     def __init__(self, data_dir: Path, demo: bool, address: str | None, prepare_voice: bool):
-        self.Session = open_db(data_dir / ("demo.db" if demo else "carrera.db"))
+        self.Session = open_db(data_dir / ("demo.db" if demo else "carrera.db"), backup=not demo)
         self.engine = Engine()
         self.bahn = Bahn(demo, address)
         self.voice = Voice(data_dir)
@@ -498,7 +501,7 @@ def create_app(data_dir: Path, frontend_dir: Path, demo: bool, address: str | No
         entries = hub.grid()
         hub.engine.start_race(
             {**{k: setup[k] for k in ("mode", "target", "fuel_enabled", "timeout_factor")},
-             "track_id": track["id"], "track_name": track["name"]},
+             "track_id": track["id"], "track_name": track["name"], "sectors": track.get("sector_count") or 1},
             entries,
         )
         hub.queue_settings(entries, setup["fuel_enabled"])
@@ -546,6 +549,26 @@ def create_app(data_dir: Path, frontend_dir: Path, demo: bool, address: str | No
         await hub.flush()
         return {}
 
+    # ---- controllers: which car is coded to which controller ----
+
+    @app.put("/api/controllers/{number}")
+    async def set_controller(number: int, data: ControllerIn):
+        if not 1 <= number <= 6:
+            raise HTTPException(404, "Regler 1–6")
+        if hub.engine.busy:
+            raise HTTPException(409, "Nicht während eines Rennens oder einer Kalibrierung")
+        with hub.Session.begin() as s:
+            car = s.get(Car, data.car_id) if data.car_id else None
+            if data.car_id and (not car or car.archived):
+                raise HTTPException(404, "Auto nicht gefunden")
+            for other in s.scalars(select(Car).where(Car.controller == number)):
+                other.controller = None
+            if car:
+                car.controller = number
+        hub.refresh()
+        await hub.flush()
+        return {}
+
     # ---- calibration ----
 
     @app.post("/api/calibration/start")
@@ -555,16 +578,16 @@ def create_app(data_dir: Path, frontend_dir: Path, demo: bool, address: str | No
         if not driver or not hub.find("tracks", data.track_id):
             raise HTTPException(400, "Fahrer oder Strecke fehlt")
         cars = []
-        for car_id in data.car_ids:
-            car = hub.find("cars", car_id)
+        for number in dict.fromkeys(data.controllers):
+            car = next((c for c in hub.meta["cars"] if c["controller"] == number), None)
             if not car:
-                raise HTTPException(400, "Auto nicht gefunden")
+                raise HTTPException(400, f"Regler {number}: kein Auto fest zugeordnet")
             cars.append({
-                "car_id": car_id, "car": f"{car['brand']} {car['name']}".strip(),
-                "speed": data.speed or car["default_speed"], "brake": car["default_brake"],
+                "controller": number, "car_id": car["id"], "car": f"{car['brand']} {car['name']}".strip(),
+                "color": car["color"], "speed": data.speed or car["default_speed"], "brake": car["default_brake"],
             })
         hub.engine.start_calibration(
-            {"id": driver["id"], "name": driver["name"]}, data.controller, cars, data.track_id, data.laps)
+            {"id": driver["id"], "name": driver["name"]}, cars, data.track_id, data.laps)
         await hub.flush()
         return {}
 
@@ -573,7 +596,8 @@ def create_app(data_dir: Path, frontend_dir: Path, demo: bool, address: str | No
         hub.require_link()
         c = hub.engine.calib
         if c and c["state"] == "waiting":
-            hub.bahn.set_grid({c["controller"] - 1: c["cars"][c["index"]]["car_id"]})
+            car = c["cars"][c["index"]]
+            hub.bahn.set_grid({car["controller"] - 1: car["car_id"]})
             hub.engine.calibration_ready()
         await hub.flush()
         return {}
@@ -994,8 +1018,10 @@ def create_app(data_dir: Path, frontend_dir: Path, demo: bool, address: str | No
             layout = get_layout(s, layout_id)
             track = s.scalars(select(Track).where(Track.layout_id == layout_id, ~Track.archived)).first()
             if not track:
+                checks = sum(1 for p in layout.data.get("pieces", []) if isinstance(p, dict) and p.get("id") == "cl")
                 track = Track(name=layout.name[:60], length_meters=round(layout.total_cm / 100, 2),
-                              layout_id=layout_id, layout_notes=f"{layout.piece_count} Teile")
+                              layout_id=layout_id, layout_notes=f"{layout.piece_count} Teile",
+                              sector_count=min(3, 1 + checks))
                 s.add(track)
                 s.flush()
             track_id, chosen = track.id, not hub.engine.busy

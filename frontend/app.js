@@ -59,7 +59,7 @@ async function api(path, method = "POST", body) {
 function announce(e) {
   camera.event(e);
   switch (e.kind) {
-    case "calibration_next": return speech.say(`Messung fertig. Nächstes Auto: ${e.car}.`);
+    case "calibration_next": return speech.say(`Messung fertig. Jetzt Regler ${e.controller}: ${e.car}.`);
     case "calibration_end": return speech.say("Kalibrierung abgeschlossen.");
     case "calibration_saved": return loadSuggestion();
     case "commentary_changed": return speech.load();
@@ -123,7 +123,7 @@ function renderSetup() {
       <label class="check"><input type="checkbox" data-slot="${i}" data-key="enabled" ${slot.enabled ? "checked" : ""}>
         <span><span class="swatch" style="background:${esc(car?.color ?? "#999999")}"></span>R${slot.controller}</span></label>
       <select data-slot="${i}" data-key="driver_id" aria-label="Fahrer Regler ${slot.controller}">${options(drivers, slot.driver_id, (d) => d.name, "Gast")}</select>
-      ${fixed ? `<span class="fixed-car" title="Fest an Regler ${slot.controller}. Ändern unter Autos.">${esc(carName(fixed))}</span>`
+      ${fixed ? `<span class="fixed-car" title="Fest an Regler ${slot.controller}. Ändern unter Autos → Regler-Belegung.">${esc(carName(fixed))}</span>`
         : `<select data-slot="${i}" data-key="car_id" aria-label="Auto Regler ${slot.controller}">${options(cars.filter((c) => !c.controller), slot.car_id, carName, "– Auto wählen –")}</select>`}
       ${picture(car, "thumb")}
       ${values(car?.default_speed, car?.default_brake)}
@@ -168,7 +168,7 @@ function makeRow() {
   li.innerHTML = `<span class="posbox"></span>
     <span class="who"><img alt="" hidden><b></b><small></small><span data-mini></span><span class="fuel"><i></i></span></span>
     <span data-values></span><span class="num"></span><span class="num wide"></span>
-    <span class="num muted" data-running></span><span class="num"></span><span class="num wide"></span><span class="num"></span>`;
+    <span class="num muted" data-running></span><span class="secs"></span><span class="num"></span><span class="num wide"></span><span class="num"></span>`;
   return li;
 }
 
@@ -201,7 +201,7 @@ function renderTower(race, done) {
     if (tower.children[i] !== li) tower.insertBefore(li, tower.children[i] ?? null);
     li.classList.toggle("crashed", e.crash);
 
-    const [pos, who, vals, gap, interval, running, last, fastest, laps] = li.children;
+    const [pos, who, vals, gap, interval, running, sectors, last, fastest, laps] = li.children;
     setCell(pos, String(i + 1));
     pos.style.background = e.color;
     pos.style.color = ink(e.color);
@@ -235,6 +235,10 @@ function renderTower(race, done) {
       last.classList.add("flash");
     }
     setCell(fastest, secs(e.best), `num wide ${e.best === best ? "purple" : ""}`);
+    /* Check Lane splits: this lap's in colour (purple race best, green own best, yellow slower), the last lap's dimmed */
+    const split = (e.sectors ?? []).map((c) => (c
+      ? `<i class="${c.tag || "yellow"}${c.now ? "" : " old"}">${secs(c.ms, 2)}</i>` : '<i class="old">–</i>')).join("");
+    if (sectors.dataset.html !== split) sectors.innerHTML = sectors.dataset.html = split;
     setCell(laps, String(e.laps), "num");
   });
 
@@ -262,16 +266,45 @@ function renderResult(race, done) {
       <span class="muted mono">${e.struck_ms.length ? `gestrichen: ${e.struck_ms.map((ms) => secs(ms, 2)).join(" · ")}` : ""}</span></li>`).join("")}</ol>`);
 }
 
-/* the oval, or the real shape when the track comes from the planner */
+/* the oval, or the real shape when the track comes from the planner: first as a line,
+   then drawn by the planner itself (same look as there) once the planner frame is loaded */
 const OVAL = "M160 160 H80 A70 70 0 0 1 80 20 H240 A70 70 0 0 1 240 160 Z";
+const trackPictures = new Map(); // layout id -> Promise of the planner's drawing
+function trackPicture(layoutId) {
+  if (!trackPictures.has(layoutId)) {
+    trackPictures.set(layoutId, (async () => {
+      const [layout, bridge] = await Promise.all([api(`layouts/${layoutId}`, "GET"), planer()]);
+      const box = $("#ring-box").clientWidth || 320;
+      const dpr = Math.min(6, Math.max(2, Math.ceil((box / 320) * (devicePixelRatio || 1))));
+      return bridge.raceTrack(layout.data, 320, 240, dpr);
+    })().catch((error) => {
+      console.warn("Streckenbild nicht geladen:", error);
+      trackPictures.delete(layoutId);
+      return null;
+    }));
+  }
+  return trackPictures.get(layoutId);
+}
+
+function ringLine(path, pt) {
+  const points = path.map(pt);
+  $("#ring-path").setAttribute("d", `M${points.map((p) => p.map((v) => v.toFixed(1)).join(" ")).join(" L")} Z`);
+  return points;
+}
+
 function ringShape(race) {
-  const path = state.tracks.find((t) => t.id === race.track_id)?.path;
-  const ring = $("#ring-path");
-  const key = path ? `${race.track_id}:${path.length}` : "oval";
+  const track = state.tracks.find((t) => t.id === race.track_id);
+  const path = track?.path;
+  const ring = $("#ring-path"), svg = $("#ring"), picture = $("#ring-img"), start = $("#ring-start");
+  const key = path ? `${race.track_id}:${track.layout_id}:${path.length}` : "oval";
   if (ring.dataset.key === key) return;
   ring.dataset.key = key;
+  ringChecks = [];
   ring.classList.toggle("real", !!path);
-  const start = $("#ring-start");
+  ring.classList.remove("on-plan");
+  picture.removeAttribute("href");
+  start.style.display = "";
+  svg.setAttribute("viewBox", "0 0 320 180");
   if (!path) {
     ring.setAttribute("d", OVAL);
     Object.entries({ x1: 160, y1: 147, x2: 160, y2: 173 }).forEach(([k, v]) => start.setAttribute(k, v));
@@ -281,14 +314,22 @@ function ringShape(race) {
   const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const pad = 16, scale = Math.min((320 - 2 * pad) / (maxX - minX || 1), (180 - 2 * pad) / (maxY - minY || 1));
   const ox = (320 - (maxX - minX) * scale) / 2, oy = (180 - (maxY - minY) * scale) / 2;
-  const pt = ([x, y]) => [ox + (x - minX) * scale, oy + (maxY - y) * scale]; // planner y points up
-  const points = path.map(pt);
-  ring.setAttribute("d", `M${points.map((p) => p.map((v) => v.toFixed(1)).join(" ")).join(" L")} Z`);
+  const points = ringLine(path, ([x, y]) => [ox + (x - minX) * scale, oy + (maxY - y) * scale]); // planner y points up
   const [a, b] = [points[0], points[1]];
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const [nx, ny] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
   Object.entries({ x1: a[0] - nx * 9, y1: a[1] - ny * 9, x2: a[0] + nx * 9, y2: a[1] + ny * 9 })
     .forEach(([k, v]) => start.setAttribute(k, v.toFixed(1)));
+  if (!track.layout_id) return;
+  trackPicture(track.layout_id).then((pic) => {
+    if (!pic || ring.dataset.key !== key) return;
+    svg.setAttribute("viewBox", `0 0 ${pic.w} ${pic.h}`);
+    Object.entries({ href: pic.url, width: pic.w, height: pic.h }).forEach(([k, v]) => picture.setAttribute(k, v));
+    ringLine(path, ([x, y]) => [pic.ox + x * pic.scale, pic.oy - y * pic.scale]);
+    ringChecks = pic.checks ?? [];
+    ring.classList.add("on-plan");
+    start.style.display = "none"; // the planner draws the chequered line on the Control Unit track
+  });
 }
 
 function renderRing(race, done) {
@@ -330,6 +371,8 @@ function renderLive() {
     + '<button data-act="tv">TV-Modus</button><button data-act="cam-full">Kamera-Vollbild</button>');
   $("#live-controls").classList.toggle("done", done);
   renderResult(race, done);
+  $("#live").style.setProperty("--sectors", race.sectors || 0);
+  setCell($("[data-sec-head]"), race.sectors ? "Sektoren" : "");
   renderTower(race, done);
   renderRing(race, done);
   /* fixed order by controller, so a button never jumps when positions change */
@@ -339,13 +382,43 @@ function renderLive() {
        <span class="swatch" style="background:${esc(e.color)}"></span>Abflug ${esc(e.say)} (${e.controller})</button>`).join(""));
 }
 
+/* where a dot is shown, in laps since the start (so it never runs backwards over the line) */
+const dotShown = new Map();
+let ringChecks = []; // where the planned track has its Check Lanes, as share of the lap
+/* share of the lap at the start of each sector, plus 1 at the end: from the planned track,
+   else from the sector times driven so far */
+function sectorBounds(race) {
+  const n = race.sectors;
+  if (!n) return null;
+  if (ringChecks.length === n - 1) return [0, ...ringChecks, 1];
+  const avg = Array.from({ length: n }, (_, k) => {
+    const times = race.entries.map((e) => e.sector_avg?.[k]).filter((ms) => ms != null);
+    return times.length ? times.reduce((a, b) => a + b, 0) / times.length : null;
+  });
+  if (avg.includes(null)) return null;
+  const sum = avg.reduce((a, b) => a + b, 0);
+  const bounds = [0];
+  avg.forEach((ms) => bounds.push(bounds.at(-1) + ms / sum));
+  return bounds;
+}
+let lastTick = performance.now();
+/* share of the lap from the running lap time: linear, then slowing down towards the line
+   while a lap takes longer than usual, so a dot never stops dead and never passes the line early */
+function lapShare(current, expected) {
+  const x = current / expected;
+  return x < 0.85 ? x : 0.85 + 0.14 * (1 - Math.exp(-(x - 0.85) / 0.14));
+}
+
 /* running timers and the dots on the ring move in the browser between server updates */
 function tickClocks() {
+  const now = performance.now(), dt = Math.min(200, now - lastTick);
+  lastTick = now;
   if (state) {
     const since = Date.now() - received;
     const stopped = state.paused;
     const path = $("#ring-path");
     const length = path.getTotalLength();
+    const bounds = state.race && sectorBounds(state.race);
     state.race?.entries.forEach((e) => {
       const current = e.current_ms == null ? null : e.current_ms + (stopped ? 0 : since);
       const row = rows.get(e.controller);
@@ -353,9 +426,20 @@ function tickClocks() {
       const dot = $(`[data-dot="${e.controller}"]`);
       if (dot) {
         const expected = e.avg_ms ?? e.best ?? 7000;
-        /* parked just before the line while a lap takes longer than usual */
-        const share = current == null ? 0 : Math.min(current / expected, 0.97);
-        const point = path.getPointAtLength(share * length);
+        let target = e.laps + (current == null ? 0 : lapShare(current, expected));
+        if (bounds && e.mark_ms != null && e.mark < bounds.length - 1) {
+          /* a Check Lane is a known point: from there on only the rest of its sector is estimated */
+          const [from, to] = [bounds[e.mark], bounds[e.mark + 1]];
+          const sector = e.sector_avg?.[e.mark] ?? (to - from) * expected;
+          target = e.laps + from + (to - from) * lapShare(e.mark_ms + (stopped ? 0 : since), sector);
+        }
+        let shown = dotShown.get(e.controller);
+        /* follow the estimate smoothly; after a lap that was quicker than expected the dot
+           catches up over the line instead of jumping back */
+        if (shown == null || target - shown > 1.5 || shown - target > 0.5) shown = target;
+        else if (target > shown) shown += (target - shown) * (1 - Math.exp(-dt / 280));
+        dotShown.set(e.controller, shown);
+        const point = path.getPointAtLength((shown - Math.floor(shown)) * length);
         dot.setAttribute("transform", `translate(${point.x} ${point.y})`);
       }
     });
@@ -388,41 +472,50 @@ function renderCalib() {
   $("#calib-setup").hidden = !!calib;
   if (!calib) {
     /* painted only when the lists change, so ticked boxes stay ticked */
+    const loose = cars.filter((c) => !c.controller);
     paint($("#calib-setup"), `<div class="panel">
       <h2>Autos angleichen – ${esc(track?.name ?? "keine Strecke")}</h2>
-      <p class="muted">Ein Fahrer fährt jedes Auto einzeln. Danach gibt es einen Vorschlag für die Speed-Werte.
-        Gleicher Fahrer und gleicher Regler für alle Autos, sonst ist der Vergleich wertlos.</p>
+      <p class="muted">Ein Fahrer fährt Regler für Regler, jeweils mit dem Auto, das fest auf diesen Regler codiert ist.
+        Danach gibt es einen Vorschlag für die Speed-Werte. Immer derselbe Fahrer, sonst ist der Vergleich wertlos.</p>
       <form id="calib-form" class="editor">
         <label>Fahrer<select name="driver_id">${options(drivers, drivers[0]?.id, (d) => d.name)}</select></label>
-        <label>Regler<select name="controller">${[1, 2, 3, 4, 5, 6].map((n) => `<option>${n}</option>`).join("")}</select></label>
-        <label>Saubere Runden je Auto<input type="number" name="laps" value="15" min="3" max="100"></label>
+        <label>Saubere Runden je Regler<input type="number" name="laps" value="15" min="3" max="100"></label>
         <label>Speed beim Messen<select name="speed">
           <option value="${setup.tune_max}">alle Autos auf ${setup.tune_max} (erste Messung)</option>
           <option value="">gespeicherter Wert je Auto (Kontrolle)</option></select></label>
         <label>Höchste Speed-Stufe<input type="number" data-setup="tune_max" value="${setup.tune_max}" min="5" max="15"></label>
-        <div class="bar full">
-          ${cars.map((c) => `<label class="check"><input type="checkbox" name="car" value="${c.id}" checked> ${esc(carName(c))} ${values(c.default_speed, c.default_brake)}</label>`).join("")}
+        <div class="calib-controllers full">
+          ${[1, 2, 3, 4, 5, 6].map((n) => {
+            const car = cars.find((c) => c.controller === n);
+            return car
+              ? `<label class="check"><input type="checkbox" name="controller" value="${n}" checked>
+                  <span class="swatch" style="background:${esc(car.color)}"></span><b>R${n}</b> ${esc(carName(car))} ${values(car.default_speed, car.default_brake)}</label>`
+              : `<span class="check muted"><span class="swatch"></span><b>R${n}</b> kein Auto</span>`;
+          }).join("")}
         </div>
-        <button class="primary big">Kalibrierung starten</button>
+        <p class="muted full">Reihenfolge: Regler 1 bis 6. Belegung ändern unter Autos → Regler-Belegung.
+          ${loose.length ? `Ohne festen Regler, wird nicht gemessen: ${loose.map((c) => esc(carName(c))).join(", ")}.` : ""}</p>
+        <button class="primary big" ${cars.some((c) => c.controller) ? "" : "disabled"}>Kalibrierung starten</button>
       </form></div>`);
     paint($("#calib-live"), "");
   } else {
     const car = calib.cars[calib.index];
     const measuring = calib.state === "measuring";
     paint($("#calib-live"), `<div class="panel">
-      <h2>Auto ${calib.index + 1} von ${calib.cars.length}: ${esc(car.car)}</h2>
+      <h2><span class="swatch" style="background:${esc(car.color ?? "#999999")}"></span>Regler ${car.controller}
+        <span class="muted">(${calib.index + 1} von ${calib.cars.length})</span>: ${esc(car.car)}</h2>
       ${picture(cars.find((c) => c.id === car.car_id), "car-large")}
       <p>${values(car.speed, car.brake)}</p>
       <p>${measuring
-        ? `${esc(calib.driver)} fährt an Regler ${calib.controller}. Die erste Überfahrt startet die Uhr.`
-        : `Nur dieses Auto auf die Bahn stellen, auf Regler ${calib.controller} codiert, dann „Auto steht bereit“.`}</p>
+        ? `${esc(calib.driver)} fährt mit Regler ${car.controller}. Die erste Überfahrt startet die Uhr. Andere Autos zählen nicht.`
+        : `${esc(calib.driver)} nimmt Regler ${car.controller}, das Auto steht auf der Bahn, dann „Bereit“. Die anderen Autos dürfen stehen bleiben.`}</p>
       ${measuring ? `<div class="big-time" data-calib-clock>–</div>
         <p class="mono">${calib.clean} / ${calib.target} saubere Runden</p>
         <p class="mono muted">${calib.laps.slice(-12).map((l) => secs(l)).join("  ·  ")}</p>` : ""}
       <div class="bar">
         ${measuring
-          ? `<button data-act="calib-done" ${calib.clean < 3 ? "disabled" : ""}>Fertig mit diesem Auto</button>`
-          : '<button class="primary big" data-act="calib-ready">Auto steht bereit</button>'}
+          ? `<button data-act="calib-done" ${calib.clean < 3 ? "disabled" : ""}>Fertig mit Regler ${car.controller}</button>`
+          : '<button class="primary big" data-act="calib-ready">Bereit</button>'}
         <button data-act="start-button">Bahn Start/Stop</button>
         <button data-act="calib-cancel">Kalibrierung abbrechen</button>
       </div></div>`);
@@ -496,8 +589,7 @@ function renderMaster(kind) {
   const cell = (x, [key]) => key === "color" ? `<span class="swatch" style="background:${esc(x[key])}"></span>`
     : key === "controller" ? (x[key] ? `R${x[key]}` : "–") : esc(x[key]);
   const columns = spec.fields.filter(([key]) => !["image_url", "default_speed", "default_brake"].includes(key));
-  paint(masterHost(kind), `${kind === "cars" ? `<div class="panel">${allCarsForm()}
-      <p class="muted">Ein Auto mit festem Regler fährt im Rennen immer an diesem Regler, in seiner Farbe. Pro Regler gibt es ein Auto.</p></div>` : ""}
+  paint(masterHost(kind), `${kind === "cars" ? `${controllerPanel()}<div class="panel">${allCarsForm()}</div>` : ""}
     <div class="panel"><h2>${item ? `${spec.title} bearbeiten` : `${spec.title} anlegen`}</h2>
       <form class="editor" data-kind="${kind}" data-id="${item?.id ?? ""}">${spec.fields.map(input).join("")}
         <button class="primary">Speichern</button>
@@ -513,6 +605,19 @@ function renderMaster(kind) {
           <button class="small" data-act="delete" data-kind="${kind}" data-id="${x.id}">Löschen</button></td>
       </tr>`).join("")}
     </tbody></table></div>`);
+}
+
+/* which car is coded to which controller: set once, used by races and calibration */
+function controllerPanel() {
+  const { cars } = state;
+  return `<div class="panel" id="controller-panel"><h2>Regler-Belegung</h2>
+    <p class="muted">Jedes Auto ist auf einen Regler codiert (Regler-Nummer = Kanal der Control Unit). Es fährt im Rennen
+      und beim Kalibrieren immer an diesem Regler, in seiner Farbe. Pro Regler ein Auto. Umcodieren am Auto nicht vergessen.</p>
+    <div class="controller-grid">${[1, 2, 3, 4, 5, 6].map((n) => {
+      const car = cars.find((c) => c.controller === n);
+      return `<label class="controller-row"><span class="swatch" style="background:${esc(car?.color ?? "transparent")}"></span>
+        <b>R${n}</b><select data-controller="${n}" aria-label="Auto an Regler ${n}">${options(cars, car?.id, carName, "– frei –")}</select></label>`;
+    }).join("")}</div></div>`;
 }
 
 /* ---------- track browser ---------- */
@@ -744,6 +849,7 @@ const GROUPS = {
   crash_leader: ["Führender fliegt ab", "{name}", { name: "Robin" }],
   slow: ["Langsame Runde", "{name}", { name: "Nico" }],
   best: ["Bestzeit", "{name} {time}", { name: "Robin", time: "6,42" }],
+  sector: ["Lila Sektor (Check Lane)", "{name} {sector}", { name: "Robin", sector: 2 }],
   record: ["Streckenrekord", "{name} {time}", { name: "Noa", time: "6,12" }],
   gap: ["Abstand an der Spitze", "{name} {other} {gap}", { name: "Robin", other: "Sam", gap: "2,3" }],
   dominance: ["Einsame Spitze", "{name} {other}", { name: "Alex", other: "Jules" }],
@@ -968,6 +1074,15 @@ document.addEventListener("change", async (event) => {
   } else if (el.dataset.browser) {
     browser[el.dataset.browser] = el.value;
     loadLayouts();
+  } else if (el.dataset.controller) {
+    const car = state.cars.find((c) => c.id === Number(el.value));
+    try {
+      await api(`controllers/${el.dataset.controller}`, "PUT", { car_id: el.value ? Number(el.value) : null });
+      toast(car ? `${carName(car)} fährt jetzt an Regler ${el.dataset.controller}.` : `Regler ${el.dataset.controller} ist frei.`);
+    } catch {
+      forget("cars");
+      renderMaster("cars");
+    }
   } else if (el.dataset.setup || el.dataset.slot) {
     const setup = structuredClone(state.setup);
     const value = el.type === "checkbox" ? el.checked
@@ -1016,10 +1131,9 @@ document.addEventListener("submit", async (event) => {
     } else if (form.id === "calib-form") {
       await api("calibration/start", "POST", {
         driver_id: Number(data.get("driver_id")),
-        controller: Number(data.get("controller")),
+        controllers: data.getAll("controller").map(Number),
         laps: Number(data.get("laps")),
         speed: data.get("speed") ? Number(data.get("speed")) : null,
-        car_ids: data.getAll("car").map(Number),
         track_id: state.setup.track_id,
       });
     } else {

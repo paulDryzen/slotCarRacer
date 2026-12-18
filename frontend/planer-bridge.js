@@ -254,6 +254,50 @@
       });
       return true;
     },
+    /* only the track (no room, no grid) for the race view, with the mapping from planner
+       coordinates (cm, y up) to picture coordinates, so the app can put the cars on it */
+    raceTrack(record, cssW, maxH, dpr) {
+      const lay = deserialize(record);
+      if (!lay) return null;
+      const m = HW + (lay.buf || 0) + 2;
+      const xs = lay.samples.map((q) => q.x), ys = lay.samples.map((q) => q.y);
+      const [x0, x1, y0, y1] = [Math.min(...xs) - m, Math.max(...xs) + m, Math.min(...ys) - m, Math.max(...ys) + m];
+      const pad = 4;
+      let scale = (cssW - 2 * pad) / (x1 - x0);
+      if ((y1 - y0) * scale + 2 * pad > maxH) scale = (maxH - 2 * pad) / (y1 - y0);
+      const cssH = Math.round((y1 - y0) * scale + 2 * pad);
+      const ox = (cssW - (x1 - x0) * scale) / 2 - x0 * scale, oy = pad + y1 * scale;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      const g = canvas.getContext("2d"), col = colors();
+      g.setTransform(dpr * scale, 0, 0, -dpr * scale, dpr * ox, dpr * oy);
+      drawGroup(g, lay.pieces.filter((p) => !(p.elev > 0)), col, lay, false, scale);
+      drawGroup(g, lay.pieces.filter((p) => p.elev > 0), col, lay, true, scale);
+      /* driving direction */
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.strokeStyle = "rgba(255,255,255,.7)";
+      g.lineWidth = 1.4;
+      g.lineCap = "round";
+      const step = Math.max(140, lay.total / 6);
+      for (let s = step * 0.6; s < lay.total; s += step) {
+        const q = lay.samples.reduce((a, b) => (Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a));
+        if (lay.pieces[q.pi].id === "cu") continue;
+        const [x, y] = [ox + q.x * scale, oy - q.y * scale], a = -q.h * D2R, L = Math.max(3, 2.2 * scale);
+        g.beginPath();
+        g.moveTo(x - L * Math.cos(a) + L * 0.54 * Math.sin(a), y - L * Math.sin(a) - L * 0.54 * Math.cos(a));
+        g.lineTo(x, y);
+        g.lineTo(x - L * Math.cos(a) - L * 0.54 * Math.sin(a), y - L * Math.sin(a) + L * 0.54 * Math.cos(a));
+        g.stroke();
+      }
+      /* Check Lanes as share of the lap from the start of the Control Unit track (where the ring path starts) */
+      const cu = lay.pieces.find((p) => p.id === "cu");
+      const start = cu ? cu.s0 : 0;
+      const checks = lay.pieces.filter((p) => p.id === "cl")
+        .map((p) => ((((p.s0 + p.s1) / 2 - start) % lay.total) + lay.total) % lay.total / lay.total)
+        .sort((a, b) => a - b);
+      return { url: canvas.toDataURL("image/png"), w: cssW, h: cssH, scale, ox, oy, checks };
+    },
     parts(record) {
       const counts = {};
       for (const p of record.pieces) counts[p.id] = (counts[p.id] || 0) + 1;

@@ -1,7 +1,8 @@
 """SQLite schema, seed data and the persisted app setup."""
 
 import json
-from datetime import datetime
+import sqlite3
+from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import JSON, ForeignKey, LargeBinary, create_engine, event, inspect, select, text
@@ -197,8 +198,35 @@ DEFAULT_SETUP = {
 }
 
 
-def open_db(path: Path):
+BACKUPS_KEPT = 14
+
+
+def backup_db(path: Path, keep: int = BACKUPS_KEPT) -> Path | None:
+    """One copy per day in data/backups, made before the app touches the database
+    (so also before a new version changes its tables). The newest `keep` copies stay."""
+    if not path.exists():
+        return None
+    folder = path.parent / "backups"
+    folder.mkdir(exist_ok=True)
+    target = folder / f"{path.stem}_{date.today().isoformat()}.db"
+    if not target.exists():
+        part = target.with_suffix(".part")
+        source, copy = sqlite3.connect(path), sqlite3.connect(part)
+        try:
+            source.backup(copy)  # consistent even while something else writes
+        finally:
+            copy.close()
+            source.close()
+        part.replace(target)
+    for old in sorted(folder.glob(f"{path.stem}_????-??-??.db"), reverse=True)[keep:]:
+        old.unlink()
+    return target
+
+
+def open_db(path: Path, backup: bool = False):
     path.parent.mkdir(parents=True, exist_ok=True)
+    if backup:
+        backup_db(path)
     engine = create_engine(f"sqlite:///{path}")
     event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
     Base.metadata.create_all(engine)

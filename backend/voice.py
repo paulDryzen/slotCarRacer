@@ -2,6 +2,11 @@
 
 Every sentence is synthesised once and cached as mp3, so repeats work offline.
 The text (including driver names) is sent to Microsoft for that.
+
+ElevenLabs voices ("eleven:<voice id>") can be prepared outside the app (one mp3 per
+sentence, named like path() does) and copied into the same cache. The app never calls
+ElevenLabs: a sentence that was not prepared (new driver, live numbers like {gap}) is
+spoken by the fallback voice instead.
 """
 
 import asyncio
@@ -26,7 +31,7 @@ MAX_FAILURES = 6  # in a row, then preparing stops
 
 # Values a placeholder can take, so its sentences can be prepared in advance.
 # Must match what commentator.js fills in. {gap} and {time} are spoken on demand.
-NUMBERS = {"pos": range(1, 7), "count": range(2, 7), "left": (2, 3, 5, 10, 15, 20)}
+NUMBERS = {"pos": range(1, 7), "count": range(2, 7), "left": (2, 3, 5, 10, 15, 20), "sector": range(1, 4)}
 
 
 def fill(line: str, values: dict) -> str:
@@ -62,6 +67,12 @@ VOICES = {
     "en-US-AndrewMultilingualNeural": "Andrew (mehrsprachig)",
     "en-US-BrianMultilingualNeural": "Brian (mehrsprachig)",
 }
+ELEVEN = "eleven:"
+FALLBACK = ("de-AT-JonasNeural", 18, 12)  # for sentences an ElevenLabs voice does not have
+
+
+def is_eleven(voice: str) -> bool:
+    return voice.startswith(ELEVEN)
 
 
 class Commentary(BaseModel):
@@ -113,6 +124,8 @@ class Voice:
         self.file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def path(self, text: str, voice: str, rate: int, pitch: int) -> Path:
+        if is_eleven(voice):  # prepared as they are, speed and pitch do not apply
+            rate = pitch = 0
         key = hashlib.sha1(f"{voice}|{rate}|{pitch}|{text}".encode()).hexdigest()
         return self.cache / f"{key}.mp3"
 
@@ -131,10 +144,17 @@ class Voice:
         settings = (config.voice, config.rate, config.pitch)
         missing = [t for t in texts if not self.path(t, *settings).exists()]
         self.total, self.done = len(texts), len(texts) - len(missing)
-        if missing:
+        if missing and is_eleven(config.voice):
+            # cannot be made here: say so, and prepare the fallback voice for those sentences
+            self.error = (f"{len(missing)} Sätze sind nicht vorbereitet (neue Fahrer oder Sätze), "
+                          f"die spricht {VOICES[FALLBACK[0]].split(' (')[0]}.")
+            missing = [t for t in missing if not self.path(t, *FALLBACK).exists()]
+            if missing:
+                self.task = asyncio.create_task(self._work(missing, FALLBACK, count=False))
+        elif missing:
             self.task = asyncio.create_task(self._work(missing, settings))
 
-    async def _work(self, texts: list[str], settings: tuple):
+    async def _work(self, texts: list[str], settings: tuple, count: bool = True):
         queue = iter(texts)
         failures = 0
 
@@ -146,7 +166,7 @@ class Voice:
                 try:
                     await self.speak(text, *settings)
                     failures = 0
-                    self.done += 1
+                    self.done += count
                 except Exception as exc:
                     failures += 1
                     self.error = f"Sprachdienst nicht erreichbar: {exc or type(exc).__name__}"
@@ -163,6 +183,8 @@ class Voice:
         path = self.path(text, voice, rate, pitch)
         if path.exists():
             return path
+        if is_eleven(voice):
+            return await self.speak(text, *FALLBACK)
         self.cache.mkdir(parents=True, exist_ok=True)
         partial = path.with_suffix(f".{id(asyncio.current_task())}.part")
         try:

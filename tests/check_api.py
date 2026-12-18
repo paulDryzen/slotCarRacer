@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         ok(client.post("/api/race/abort"))
 
         ok(client.post("/api/calibration/start", json={
-            "driver_id": 1, "controller": 1, "car_ids": [1, 2], "track_id": 1, "laps": 3, "speed": 10}))
+            "driver_id": 1, "controllers": [1, 2], "track_id": 1, "laps": 3, "speed": 10}))
         for _ in range(2):
             ok(client.post("/api/calibration/ready"))
             index = client.get("/api/state").json()["calib"]["index"]

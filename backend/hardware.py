@@ -52,6 +52,7 @@ class SimCU:
     """Fake Control Unit with the same methods the app uses on a real one."""
 
     BASE_LAP = 7.0
+    CHECKS = (2,)  # Check Lanes the simulation has (sensor groups), evenly spread over the lap
 
     def __init__(self, clock=time.monotonic, rng=None):
         self.clock = clock
@@ -61,6 +62,7 @@ class SimCU:
         self.fuel = [15.0] * 8
         self.cars = {}  # address -> car id
         self.due = {}  # address -> time of next line crossing
+        self.check_due = {}  # address -> [(time, sensor group)] of the Check Lanes in this lap
         self.pit_until = {}
         self.t0 = clock()
         self.lights = 0
@@ -70,6 +72,7 @@ class SimCU:
         """Which car is on the track at which controller address."""
         self.cars = dict(cars)
         self.due = {}
+        self.check_due = {}
 
     def _lap_seconds(self, address):
         car = self.cars[address]
@@ -97,11 +100,18 @@ class SimCU:
         now = self.clock()
         if self.lights in (0, 7):
             for address in self.cars:
+                checks = self.check_due.get(address)
+                if checks and now >= checks[0][0]:
+                    at, group = checks.pop(0)
+                    return ControlUnit.Timer(address, int((at - self.t0) * 1000), group)
                 if address not in self.due:
                     self.due[address] = now + self.rng.uniform(0.3, 1.0)
                 elif now >= self.due[address]:
                     crossed = self.due[address]
-                    self.due[address] = crossed + self._lap_seconds(address)
+                    lap = self._lap_seconds(address)
+                    self.due[address] = crossed + lap
+                    n = len(self.CHECKS) + 1
+                    self.check_due[address] = [(crossed + lap * (i + 1) / n, g) for i, g in enumerate(self.CHECKS)]
                     self.fuel[address] = max(0.0, self.fuel[address] - 0.8)
                     if self.fuel[address] <= 2 and address not in self.pit_until:
                         self.pit_until[address] = now + 3
@@ -109,6 +119,7 @@ class SimCU:
                     return ControlUnit.Timer(address, int((crossed - self.t0) * 1000), 1)
         else:
             self.due = {}
+            self.check_due = {}
         for address, until in list(self.pit_until.items()):
             if now >= until:
                 self.fuel[address] = 15.0

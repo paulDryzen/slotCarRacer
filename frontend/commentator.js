@@ -13,6 +13,7 @@ const commentator = {
   lastPass: 0,
   lastCrash: 0,
   lastBest: 0,
+  lastSector: 0,
   order: null,
   topic: null,
   halfway: false,
@@ -26,7 +27,7 @@ const commentator = {
     this.seenLaps = {};
     this.used = {};
     this.lastTalk = Date.now();
-    this.lastLead = this.lastPass = this.lastCrash = this.lastBest = 0;
+    this.lastLead = this.lastPass = this.lastCrash = this.lastBest = this.lastSector = 0;
     this.draw();
   },
 
@@ -82,6 +83,13 @@ const commentator = {
         this.lastBest = now;
         const values = { name: e.driver, time: secs(e.ms, 2) };
         return this.say(this.line(record ? "record" : "best", values), { effect: record ? "cheer" : null, routine: !record });
+      }
+      case "sector_best": {
+        /* fastest sector of the race (Check Lane): only now and then, it can happen every lap early on */
+        if (now - this.lastSector < 25000 || now - this.lastBest < 8000 || now - this.lastTalk < 8000) return false;
+        if (!this.say(this.line("sector", { name: e.driver, sector: e.sector }), { routine: true })) return false;
+        this.lastSector = now;
+        return true;
       }
       case "race_end": {
         const [first, second] = e.podium;

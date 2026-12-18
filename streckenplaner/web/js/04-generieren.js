@@ -24,6 +24,7 @@ function readInputs() {
   state.pref = $('#inPref').value;
   state.flat = $('#inFlat').checked;
   state.allSw = $('#inSw').checked;
+  state.even = $('#inEven').checked;
   state.labels = $('#inLbl').checked;
   state.shape = $('#shL').getAttribute('aria-pressed') === 'true' ? 'L' : 'rect';
   state.corner = $('#inCorner').value;
@@ -89,6 +90,7 @@ function generate() {
     tol: state.tol,
     flat: state.flat,
     allSw: state.allSw,
+    even: state.even,
     complex: pref === 'complex'
   };
   const cands = [];
@@ -169,6 +171,13 @@ function generate() {
         k: Math.pow(rng() + 1e-9, 1 / (Math.pow(c.total / 100, 2) * Math.pow(fillOf(c), 2) * twist(c) * buyW(c)))
       })).sort((a, b) => b.k - a.k).map(o => o.c);
     }
+    // Slotcar Manager: "both lanes about the same length" first, in steps of 10 cm (stable, so the preference above still counts)
+    const laneDiff = l => Math.abs(l.laneL - l.laneR);
+    if (state.even) order = order.map((c, i) => ({
+      c,
+      i,
+      k: Math.round(laneDiff(c) / 10)
+    })).sort((a, b) => a.k - b.k || a.i - b.i).map(o => o.c);
     // different shapes first (another curve sequence), then fill up
     const shape = l => l.pieces.filter(p => T[p.id].kind === 'C').map(p => p.id + (p.sign > 0 ? '+' : '-')).join('') + ('b' + bridgesOf(l).length);
     const picked = [],
@@ -176,7 +185,7 @@ function generate() {
     for (const c of order) {
       if (picked.length >= NV) break;
       const k = shape(c);
-      if (!seen.has(k)) {
+      if (!seen.has(k) && (!state.even || laneDiff(c) <= laneDiff(order[0]) + 10)) {
         seen.add(k);
         picked.push(c);
       }
@@ -203,8 +212,10 @@ function generate() {
     $('#saveName').value = '';
     setAct('');
     const nb = buyCount(chosen.used);
+    const evenNote = !state.even ? '' : laneDiff(chosen) < 10 ? ' Beide Spuren sind gleich lang (' + laneText(chosen) + ').' :
+      ' Gleich lange Spuren waren hier nicht möglich (' + laneText(chosen) + '). Dafür braucht es eine Acht mit Brücke' + (state.flat ? ' (also ohne „flach“)' : '') + ' oder eine Kreuzung (Zusatzteil).';
     setStatus((picked.length < NV ? 'Nur ' + picked.length + ' Variante' + (picked.length > 1 ? 'n' : '') + ' gefunden, mehr passen kaum in die Fläche' : picked.length + ' Varianten zur Auswahl') + ' (' + cands.length + ' gültige aus ' + tries + ' Versuchen). Klicke über dem Plan eine an. Variante 1 wird gezeigt' +
-      (state.ex.on ? (nb ? ', sie braucht ' + nb + ' Zusatzteil' + (nb > 1 ? 'e' : '') + ' (rot markiert).' : ', sie kommt ohne Zusatzteile aus.') : '.'));
+      (state.ex.on ? (nb ? ', sie braucht ' + nb + ' Zusatzteil' + (nb > 1 ? 'e' : '') + ' (rot markiert).' : ', sie kommt ohne Zusatzteile aus.') : '.') + evenNote);
     showCurrent();
   }
   setTimeout(slice, 10);

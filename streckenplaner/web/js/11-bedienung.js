@@ -17,6 +17,7 @@ function initInputs() {
   $('#inPref').value = state.pref;
   $('#inFlat').checked = state.flat;
   $('#inSw').checked = state.allSw;
+  $('#inEven').checked = state.even;
   $('#inLbl').checked = state.labels;
   setShapeUI(roomCut() || {
     w: state.cw,

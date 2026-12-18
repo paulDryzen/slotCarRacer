@@ -75,6 +75,10 @@ function runInfo0(r) {
     title: 'Control Unit-Anschlussgerade (Start/Ziel)',
     note: 'Hier beginnst du. Lege die Schiene so, dass die Fahrtrichtung zum Plan passt, und schließe später die Control Unit hier an.'
   };
+  if (r.id === 'cl') return { // Slotcar Manager
+    title: 'Check Lane (Zwischenzeit)',
+    note: 'Baut sich wie eine Standardgerade. Sie misst die Zwischenzeit, der Slotcar Manager zeigt daraus die Sektorzeiten.'
+  };
   const title = r.n + ' × ' + ty.name + ' (' + ty.code + ')';
   let note = '';
   if (ty.kind === 'C') note = (r.sign > 0 ? 'Linkskurve' : 'Rechtskurve') + ' in Fahrtrichtung, zusammen ' + (r.n * ty.ang) + '°.';

@@ -64,7 +64,12 @@ Speed, Bremse und Tank lassen sich mit **Alle Autos** auf einmal setzen, ebenso 
 
 Zeitentafel wie in der Formel 1: Abstand zum Führenden, Intervall zum Vordermann, Überholpfeile,
 lila = schnellste Runde im Rennen, grün = persönliche Bestzeit. Der Ring zeigt die **geschätzte**
-Position (die CU meldet Autos nur an der Ziellinie).
+Position (die CU meldet Autos nur an der Ziellinie und an Check Lanes), bei Strecken aus dem Planer in
+dessen Darstellung.
+
+Mit **Check Lane** (30371, bis zu zwei) gibt es Sektorzeiten: lila = schnellster Sektor im Rennen,
+grün = eigene Bestzeit, gelb = langsamer, blass = vorige Runde. Die Reihenfolge der Check Lanes ermittelt die
+App selbst, ihre Nummer ist egal. An der Check Lane springt der Punkt im Ring auf die echte Position.
 
 - **Kommentator** (eigener Reiter): Stimme (Standard: die des Browsers, offline), Tempo, Tonhöhe, Häufigkeit, Effekte und alle
   Sprüche. Abflüge, Führungswechsel, Start und Ziel kommen sofort. **Ton** oben rechts schaltet je Gerät stumm.
@@ -72,7 +77,8 @@ Position (die CU meldet Autos nur an der Ziellinie).
   Microsoft, über `edge-tts` und damit über eine inoffizielle Schnittstelle: Nutzung auf eigenes Risiko. Dann werden für die Fahrer in den Reglern die Sätze beim Start der App und bei
   Änderungen im Hintergrund vorbereitet (4 Fahrer: rund 200 Clips, Stand unter **Kommentator**).
   Sätze mit Zeit oder Abstand entstehen erst im Rennen. Alles liegt in `data/audio/cache`. Fällt der Dienst aus,
-  spricht die Browser-Stimme.
+  spricht die Browser-Stimme. ElevenLabs-Stimmen lassen sich außerhalb der App vorbereiten und in denselben
+  Cache legen (`backend/voice.py`); fehlende Sätze spricht dann die Ersatzstimme.
 - **Autobilder** liegen in `data/autos`; beim Auto steht im Feld „Bild-URL“ z. B. `/autos/mein-auto.jpg`
   (Querformat 2:1 passt am besten).
 - **TV-Modus**: Vollbild ohne Menü, zum Aufnehmen. Zurück mit `Esc`. Abflüge dann per Taste `1`–`6`.
@@ -83,11 +89,13 @@ Unfälle: automatisch, wenn eine Runde länger als Schnitt × 1,6 dauert, oder p
 ## Streckenplaner und Schienen
 
 Der Reiter **Planer** erzeugt maßstäbliche Streckenlayouts, die geschlossen sind und in den Raum passen
-(Rechteck oder L-Form, bis zu 3 Brücken), mit Bauanleitung als PDF oder HTML. Jede erzeugte Strecke wird
+(Rechteck oder L-Form, bis zu 3 Brücken), mit Bauanleitung als PDF oder HTML. Auf Wunsch werden beide
+Spuren möglichst gleich lang (Acht oder Kreuzung an passender Stelle). Check Lanes im Bestand setzt der
+Generator so, dass sie die Runde in gleich lange Sektoren teilen. Jede erzeugte Strecke wird
 gespeichert; unter **Strecken** lassen sie sich durchsuchen, mit ★ als Favorit markieren und für Rennen übernehmen.
 
 Unter **Schienen** steht der eigene Bestand: das Set als Grundlage, weitere Schienen mit Artikelnummer, Anzahl,
-Notiz und Foto (am Tablet direkt mit der Kamera). Jede Schiene zählt als eines der 16 Planer-Teile mit gleichen
+Notiz und Foto (am Tablet direkt mit der Kamera). Jede Schiene zählt als eines der 17 Planer-Teile mit gleichen
 Maßen, oder als „nicht planbar“ (Zubehör). Der Planer plant mit der Summe je Teil. Bekannte Carrera-Nummern
 füllen Name und Typ selbst aus.
 
@@ -106,8 +114,9 @@ schnellste Runde, Sieger und den Text des Kommentators. **Vollbild** geht auch a
 ## Autos angleichen (Kalibrierung)
 
 1. Strecke unter **Rennen** wählen.
-2. Unter **Kalibrierung** Fahrer, Regler und Autos wählen. Erste Messung: alle auf höchster Stufe.
-3. Jedes Auto einzeln fahren. Die erste Überfahrt startet die Uhr. Ausreißer (> 1,25 × Median) zählen nicht.
+2. Unter **Kalibrierung** Fahrer und Regler wählen. Jeder Regler fährt mit seinem fest zugeordneten Auto
+   (unter **Autos → Regler-Belegung**). Erste Messung: alle auf höchster Stufe.
+3. Ein Regler nach dem anderen fährt. Die erste Überfahrt startet die Uhr. Ausreißer (> 1,25 × Median) zählen nicht.
 4. Vorschlag speichern.
 5. Nochmal mit „gespeicherter Wert je Auto“ messen. Ab dann ist die Wirkung einer Stufe gemessen statt angenommen.
 
@@ -132,6 +141,7 @@ Offizielle Carrera-App vorher schließen: der AppConnect nimmt nur eine Verbindu
 - Eingestellte Werte lassen sich nicht aus der CU auslesen. Wer direkt an der CU verstellt, muss neu übertragen.
 - Sektorzeiten nur mit Check Lane.
 - „Tanken“ schaltet nur Anzeige und Warnung ein. Den Tankmodus selbst stellt man an der CU ein, dafür braucht es die Boxengasse.
+- Die Datenbank wird einmal am Tag beim Start nach `data/backups` gesichert (14 Tage).
 - Rennen werden beim Ende gespeichert. Wird die App vorher geschlossen, ist das laufende Rennen weg.
 - Kamera nur im Browser des PCs, an dem sie steckt (`http://localhost`), nicht am Tablet. Ton und Kommentator
   sind nicht in den Videos. Das Fenster darf nicht minimiert werden. Rund 20 MB je Minute bei 720p.

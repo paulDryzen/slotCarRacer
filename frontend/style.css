@@ -180,7 +180,16 @@ th { color: var(--muted); font-size: 12px; font-weight: 600; }
 
 .race-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
 .tower-row { display: grid; align-items: center; gap: 8px; padding: 0 8px 0 0;
-  grid-template-columns: 40px minmax(130px, 1fr) 118px 76px 76px 66px 86px 86px 30px; }
+  grid-template-columns: 40px minmax(130px, 1fr) 118px 76px 76px 66px var(--sec-w) 86px 86px 30px; }
+/* Check Lane sector times, F1 colours; the column has no width when the track has no Check Lane */
+#live { --sec-w: calc(var(--sectors, 0) * 50px); }
+.secs { display: flex; gap: 2px; min-width: 0; }
+.secs i { flex: 1; font: 700 13px/1 var(--mono); font-style: normal; font-variant-numeric: tabular-nums; text-align: center;
+  padding: 5px 0 4px; border-radius: 3px; background: #000; border-bottom: 3px solid var(--line); color: var(--muted); }
+.secs i.yellow { border-color: var(--yellow); color: var(--text); }
+.secs i.green { border-color: var(--green); color: var(--green); }
+.secs i.purple { border-color: var(--purple); color: var(--purple); }
+.secs i.old { opacity: .45; }
 .tower-head { color: var(--muted); font-size: 12px; font-weight: 600; min-height: 22px; }
 .tower-head span:first-child { text-align: center; }
 #tower { list-style: none; margin: 0; padding: 0; }
@@ -227,7 +236,9 @@ body.tv #live-controls:not(.done) { opacity: .15; }
 body.tv #live-controls:hover, body.tv #live-controls:focus-within { opacity: 1 !important; }
 @media (min-width: 1200px) {
   body.tv .race-grid { grid-template-columns: minmax(0, 1fr) 320px; }
-  body.tv .tower-row { grid-template-columns: 48px minmax(190px, 1fr) 118px 84px 84px 66px 100px 96px 32px; }
+  body.tv .tower-row { grid-template-columns: 48px minmax(190px, 1fr) 118px 84px 84px 66px var(--sec-w) 100px 96px 32px; }
+  body.tv #live { --sec-w: calc(var(--sectors, 0) * 64px); }
+  body.tv .secs i { font-size: 17px; }
   body.tv #tower li { min-height: 68px; }
   body.tv .posbox { font-size: 30px; }
   body.tv .who b { font-size: 24px; }
@@ -261,7 +272,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.45; }
 @media (max-width: 1150px) {
   .race-grid { grid-template-columns: minmax(0, 1fr); }
   aside { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; align-items: start; }
-  .tower-row { grid-template-columns: 34px minmax(100px, 1fr) 118px 70px 60px 80px 26px; gap: 6px; }
+  .tower-row { grid-template-columns: 34px minmax(100px, 1fr) 118px 70px 60px var(--sec-w) 80px 26px; gap: 6px; }
   .tower-row .wide { display: none; }
 }
 @media (max-width: 700px) {
@@ -270,7 +281,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.45; }
   .slot { grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); }
   .slot .thumb { display: none; }
   .tower-row { grid-template-columns: 28px minmax(70px, 1fr) 62px 62px 24px; }
-  .tower-row > :nth-child(3), .tower-row > :nth-child(6) { display: none; }
+  .tower-row > :nth-child(3), .tower-row > :nth-child(6), .tower-row > :nth-child(7) { display: none; }
   .tower-row .who .values { display: inline-flex; }
 }
 .who .values { display: none; }
@@ -319,4 +330,12 @@ button.is-fav { color: var(--yellow); border-color: var(--yellow); }
 .facts dd { margin: 0; font-family: var(--mono); }
 .track-list { width: 90px; height: 50px; object-fit: contain; background: #0e1117; border-radius: 4px; }
 #ring path.real { stroke-width: 7; stroke-linejoin: round; }
+#ring path.on-plan { stroke: none; }
+.calib-controllers { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.calib-controllers .check { display: inline-flex; align-items: center; gap: 6px; }
+#calib-live h2 .swatch { margin-right: 6px; }
+.controller-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 20px; max-width: 900px; }
+label.controller-row { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.controller-row select { flex: 1; }
+.controller-row .swatch { width: 14px; height: 14px; margin: 0; border: 1px solid #3a4454; flex: none; }
 @media (max-width: 900px) { .detail-body { grid-template-columns: 1fr; } }

@@ -67,7 +67,7 @@
           <div>
             <div class="tower-row tower-head">
               <span>Pos</span><span>Fahrer</span><span>Werte</span><span>Abstand</span><span class="wide">Intervall</span>
-              <span>Runde läuft</span><span>Letzte</span><span class="wide">Beste</span><span>Rd.</span>
+              <span>Runde läuft</span><span data-sec-head></span><span>Letzte</span><span class="wide">Beste</span><span>Rd.</span>
             </div>
             <ol id="tower"></ol>
             <div class="crash-bar" id="live-crash"></div>
@@ -75,6 +75,7 @@
           <aside>
             <figure id="ring-box">
               <svg id="ring" viewBox="0 0 320 180" role="img" aria-label="Geschätzte Position der Autos auf der Runde">
+                <image id="ring-img" x="0" y="0"/>
                 <path id="ring-path" d="M160 160 H80 A70 70 0 0 1 80 20 H240 A70 70 0 0 1 240 160 Z"/>
                 <line id="ring-start" x1="160" y1="147" x2="160" y2="173"/>
                 <g id="ring-dots"></g>

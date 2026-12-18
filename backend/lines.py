@@ -4,7 +4,7 @@ Most sentences name nobody: every name placeholder multiplies the clips that
 have to be generated ({name} by the number of drivers, {name} with {other} by
 all pairs). Names are kept for the moments where it matters.
 
-Placeholders: {name} {other} {pos} {count} {left} {track} {gap} {time}.
+Placeholders: {name} {other} {pos} {count} {left} {sector} {track} {gap} {time}.
 Sentences with {gap} or {time} cannot be prepared in advance.
 """
 
@@ -99,6 +99,16 @@ DEFAULT_LINES = {
         Lila Runde! Da hat jemand heimlich geübt.
         Wahnsinn! So schnell war heute noch niemand!
         Eine Fabelzeit, direkt in den Teppich gebrannt!
+    """),
+    "sector": _block("""
+        Lila Sektor! Da brennt der Teppich.
+        Zwischenzeit in Lila! Wenn das so weitergeht, fällt die Bestzeit.
+        Schnellster Sektor im ganzen Rennen! Jetzt bloß nicht in der nächsten Kurve abfliegen.
+        Die Check Lane glüht! So schnell war da noch keiner durch.
+        Sektor {sector} in Bestzeit! Das sah verdammt gut aus.
+        Lila im Sektor {sector}! Die Konkurrenz schaut ganz genau hin.
+        {name} mit dem schnellsten Sektor! Da geht noch was.
+        {name} fährt lila! Mal sehen, ob die ganze Runde hält.
     """),
     "record": _block("""
         Streckenrekord! {name} schreibt Geschichte!

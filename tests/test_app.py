@@ -248,14 +248,16 @@ class MigrationTest(unittest.TestCase):
 class CalibrationTest(unittest.TestCase):
     def test_measures_both_cars_and_ignores_crashes(self):
         engine = Engine()
-        cars = [{"car_id": i, "car": f"A{i}", "speed": 10, "brake": 7} for i in (1, 2)]
-        engine.start_calibration({"id": 1, "name": "F"}, 1, cars, 1, 3)
+        cars = [{"controller": i, "car_id": i, "car": f"A{i}", "speed": 10, "brake": 7} for i in (1, 2)]
+        engine.start_calibration({"id": 1, "name": "F"}, cars, 1, 3)
         ts = 0
-        for base in (5000, 5500):
+        for address, base in ((0, 5000), (1, 5500)):
             engine.calibration_ready()
+            self.assertEqual(engine.commands[-2:], [("setspeed", address, 10), ("setbrake", address, 7)])
             for ms in (0, base, base, 12000, base):
                 ts += ms or 20000
-                engine.on_data(Timer(0, ts, 1), ts / 1000)
+                engine.on_data(Timer(1 - address, ts + 7, 1), ts / 1000)  # the other controller does not count
+                engine.on_data(Timer(address, ts, 1), ts / 1000)
         self.assertIsNone(engine.calib)
         self.assertEqual([r["median_ms"] for r in engine.calib_runs], [5000, 5500])
 
@@ -286,6 +288,59 @@ class VoiceTest(unittest.TestCase):
         self.assertLess(texts.index("Los Ring"), texts.index("A vor B"))
 
 
+def check(engine, address, ts, group=2):
+    engine.on_data(Timer(address, ts, group), ts / 1000 + 2)
+
+
+class CheckLaneTest(unittest.TestCase):
+    """Check Lanes report their own sensor group: sector times, not laps."""
+
+    def test_sector_times_and_fastest_sector(self):
+        engine = running_race(target=10)
+        cross(engine, 0, 1000)
+        check(engine, 0, 3000)
+        self.assertEqual(engine.entries[0]["laps"], [])  # a Check Lane is not a lap
+        cross(engine, 0, 6000)
+        lap = engine.entries[0]["laps"][0]
+        self.assertEqual((lap["lap_time_ms"], lap["sector1_ms"], lap["sector2_ms"], lap["sector3_ms"]),
+                         (5000, 2000, 3000, None))
+        check(engine, 0, 7800)  # faster first sector than before
+        self.assertEqual(engine.events[-1], {"kind": "sector_best", "driver": "F1", "sector": 1, "ms": 1800})
+        race = engine.snapshot(9.0)["race"]
+        self.assertEqual(race["sectors"], 2)
+        row = race["entries"][0]
+        self.assertEqual(row["sectors"], [{"ms": 1800, "now": True, "tag": "purple"},
+                                          {"ms": 3000, "now": False, "tag": "purple"}])
+        self.assertEqual((row["mark"], row["sector_avg"]), (1, [2000, 3000]))
+
+    def test_order_comes_from_the_track_not_the_number(self):
+        engine = running_race(target=10)
+        cross(engine, 0, 1000)
+        check(engine, 0, 2000, group=3)  # Check Lane 3 comes first on this track
+        check(engine, 0, 4000, group=2)
+        check(engine, 0, 4100, group=2)  # repeated: ignored
+        cross(engine, 0, 7000)
+        self.assertEqual(engine.check_order(), [3, 2])
+        lap = engine.entries[0]["laps"][0]
+        self.assertEqual((lap["sector1_ms"], lap["sector2_ms"], lap["sector3_ms"]), (1000, 2000, 3000))
+
+    def test_missed_check_lane_leaves_its_sectors_empty(self):
+        engine = running_race(target=10)
+        cross(engine, 0, 1000)
+        check(engine, 0, 3000)
+        cross(engine, 0, 6000)
+        cross(engine, 0, 11000)  # car put back behind the Check Lane
+        lap = engine.entries[0]["laps"][1]
+        self.assertEqual((lap["sector1_ms"], lap["sector2_ms"]), (None, None))
+
+    def test_without_check_lane_no_sectors(self):
+        engine = running_race(target=10)
+        cross(engine, 0, 1000)
+        cross(engine, 0, 6000)
+        race = engine.snapshot(9.0)["race"]
+        self.assertEqual((race["sectors"], race["entries"][0]["sectors"]), (0, []))
+
+
 class SimTest(unittest.TestCase):
     def test_sim_drives_a_full_race(self):
         now = [0.0]
@@ -302,6 +357,8 @@ class SimTest(unittest.TestCase):
                 getattr(sim, name)(*args)
         self.assertEqual(engine.phase, "finished")
         self.assertEqual(engine.result["entries"][0]["total_laps"], 8)
+        laps = engine.result["entries"][0]["laps"]
+        self.assertTrue(all(lap["sector1_ms"] and lap["sector2_ms"] for lap in laps[1:]))
 
 
 if __name__ == "__main__":
@@ -410,6 +467,26 @@ class CarControllerTest(unittest.TestCase):
         cars = {c["id"]: c for c in self.client.get("/api/state").json()["cars"]}
         self.assertEqual(cars[1]["default_speed"], speeds[1])
 
+    def test_controller_assignment(self):
+        cars = lambda: {c["id"]: c["controller"] for c in self.client.get("/api/state").json()["cars"]}
+        before = cars()
+        self.assertEqual(before[1], 1)
+        # car 1 moves to controller 4, controller 1 is free afterwards
+        self.assertEqual(self.client.put("/api/controllers/4", json={"car_id": 1}).status_code, 200)
+        self.assertEqual(cars()[1], 4)
+        self.assertNotIn(1, cars().values())
+        # car 2 takes controller 4: car 1 loses it
+        self.client.put("/api/controllers/4", json={"car_id": 2})
+        self.assertEqual((cars()[1], cars()[2]), (None, 4))
+        self.client.put("/api/controllers/4", json={"car_id": None})
+        self.assertIsNone(cars()[2])
+        self.assertEqual(self.client.put("/api/controllers/7", json={"car_id": 1}).status_code, 404)
+        # calibration needs a fixed car on every chosen controller
+        response = self.client.post("/api/calibration/start", json={
+            "driver_id": 1, "controllers": [3, 4], "track_id": 1, "laps": 3})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Regler 4", response.text)
+
     def test_old_database_takes_controllers_from_the_setup(self):
         path = Path(self.tmp.name) / "old" / "carrera.db"
         open_db(path)
@@ -505,7 +582,7 @@ class PartsTest(unittest.TestCase):
     def test_set_is_the_base_and_own_pieces_add_up(self):
         data = self.client.get("/api/parts").json()
         self.assertFalse(data["synced"])
-        self.assertEqual((data["totals"]["c2"], data["totals"]["std"], len(data["parts"])), (24, 13, 16))
+        self.assertEqual((data["totals"]["c2"], data["totals"]["std"], len(data["parts"])), (24, 13, 17))
         c2 = next(p for p in data["parts"] if p["plan_type"] == "c2")
         self.assertTrue(c2["builtin"])
         made = self.client.post("/api/parts", json={"art": "20572", "name": "Kurve 2/30° vom Flohmarkt",
@@ -554,7 +631,7 @@ class PartsTest(unittest.TestCase):
         open_db(path)
         open_db(path)
         with sqlite3.connect(path) as conn:
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM track_parts").fetchone()[0], 16)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM track_parts").fetchone()[0], 17)
 
 
 class StaticCacheTest(unittest.TestCase):
@@ -563,3 +640,47 @@ class StaticCacheTest(unittest.TestCase):
             with TestClient(create_app(Path(tmp), ROOT / "frontend", demo=True)) as client:
                 for path in ("/", "/app.js", "/parts.js", "/planer/"):
                     self.assertEqual(client.get(path).headers.get("cache-control"), "no-cache", path)
+
+
+class BackupTest(unittest.TestCase):
+    """The real database is copied once a day before the app opens it; old copies go."""
+
+    def test_daily_copy_before_opening(self):
+        from backend.db import backup_db, open_db
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            path = Path(tmp) / "carrera.db"
+            self.assertIsNone(backup_db(path))  # nothing there yet
+            open_db(path)
+            folder = Path(tmp) / "backups"
+            folder.mkdir()
+            for day in range(1, 20):  # older copies
+                (folder / f"carrera_2026-01-{day:02d}.db").write_bytes(b"x")
+            copy = backup_db(path, keep=5)
+            self.assertTrue(copy.name.startswith("carrera_20"))
+            con = sqlite3.connect(copy)
+            self.assertIn("cars", [r[0] for r in con.execute("SELECT name FROM sqlite_master")])
+            con.close()
+            self.assertEqual(len(list(folder.glob("carrera_*.db"))), 5)
+            self.assertIn(copy, list(folder.glob("*.db")))
+            before = copy.stat().st_mtime_ns
+            self.assertEqual(backup_db(path, keep=5), copy)  # same day: kept as it is
+            self.assertEqual(copy.stat().st_mtime_ns, before)
+
+
+class ElevenVoiceTest(unittest.TestCase):
+    """Prepared ElevenLabs clips are played from the cache; anything else goes to the fallback voice."""
+
+    def test_prepared_clip_or_fallback(self):
+        import asyncio
+        from backend.voice import FALLBACK, Voice
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            voice = Voice(Path(tmp))
+            voice.cache.mkdir(parents=True)
+            eleven = "eleven:jAAA0nLBuXh6ITsREfNl"
+            # speed and pitch do not change the file of a prepared voice
+            self.assertEqual(voice.path("Los!", eleven, 18, 12), voice.path("Los!", eleven, 0, 0))
+            voice.path("Los!", eleven, 0, 0).write_bytes(b"eleven")
+            voice.path("Neu!", *FALLBACK).write_bytes(b"jonas")
+            speak = lambda text: asyncio.run(voice.speak(text, eleven, 18, 12)).read_bytes()
+            self.assertEqual(speak("Los!"), b"eleven")
+            self.assertEqual(speak("Neu!"), b"jonas")

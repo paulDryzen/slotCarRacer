@@ -412,7 +412,7 @@ function laneLengths(pieces) {
 
 function laneText(lay) {
   const c = lay.pieces.filter(p => T[p.id].cross).length;
-  return c ? 'Spuren gekreuzt: ' + fmt(lay.laneL / 100, 2) + ' / ' + fmt(lay.laneR / 100, 2) + ' m' + (c % 2 ? ', über 2 Runden gleich' : '') :
+  return c ? 'Spuren gekreuzt: ' + fmt(lay.laneL / 100, 2) + ' / ' + fmt(lay.laneR / 100, 2) + ' m' + (c % 2 && Math.abs(lay.laneL - lay.laneR) >= 1 ? ', über 2 Runden gleich' : '') :
     'Spur links ' + fmt(lay.laneL / 100, 2) + ' m · rechts ' + fmt(lay.laneR / 100, 2) + ' m';
 }
 
@@ -488,14 +488,49 @@ function buildLayout(rng, seq, cnt, cx) {
     });
   }
   // a crossing evens out the two lanes (a plain loop differs by about 62 cm per lap)
-  if (xLeft > 0 && !seq.fig8 && !pieces.some(p => p.id === "x") && rng() < (cx.own && !cx.own.x ? 0.5 : 0.75)) {
+  if (xLeft > 0 && !seq.fig8 && !pieces.some(p => p.id === "x") && (cx.even || rng() < (cx.own && !cx.own.x ? 0.5 : 0.75))) {
     const opts = pieces.map((p, i) => p.id === 'std' && pieces[(i + 1) % pieces.length].id !== 'cu' && pieces[(i - 1 + pieces.length) % pieces.length].id !== 'cu' ? i : -1).filter(i => i >= 0);
-    if (opts.length) pieces[pick(rng, opts)].id = 'x';
+    if (opts.length && cx.even) { // Slotcar Manager: where both lanes come out the same length per lap (from the start line on)
+      const ci = Math.max(0, pieces.findIndex(p => p.id === 'cu'));
+      const diff = i => {
+        const list = pieces.map((p, j) => j === i ? {
+          id: 'x'
+        } : p);
+        const r = laneLengths(list.slice(ci).concat(list.slice(0, ci)));
+        return Math.abs(r.laneL - r.laneR);
+      };
+      const best = Math.min(...opts.map(diff));
+      pieces[pick(rng, opts.filter(i => diff(i) <= best + 1))].id = 'x';
+    } else if (opts.length) pieces[pick(rng, opts)].id = 'x';
   }
+  placeCheckLanes(pieces, Math.min(cx.inv.cl || 0, T.cl.max));
   const r = finalizePieces(pieces, cx, {
     fig8: seq.fig8
   });
   return r.lay || null;
+}
+/* Slotcar Manager: Check Lanes replace the straights closest to where they split the lap
+   into equal sectors (counted from the Control Unit) */
+function placeCheckLanes(pieces, n) {
+  if (!n) return;
+  const ci = Math.max(0, pieces.findIndex(p => p.id === 'cu'));
+  const mids = new Array(pieces.length);
+  let s = 0;
+  for (let j = 0; j < pieces.length; j++) {
+    const i = (ci + j) % pieces.length,
+      len = T[pieces[i].id].len;
+    mids[i] = s + len / 2;
+    s += len;
+  }
+  for (let k = 1; k <= n; k++) {
+    const target = s * k / (n + 1);
+    let best = -1;
+    pieces.forEach((p, i) => {
+      if (p.id === 'std' && (best < 0 || Math.abs(mids[i] - target) < Math.abs(mids[best] - target))) best = i;
+    });
+    if (best < 0) return;
+    pieces[best].id = 'cl';
+  }
 }
 /* Turns a piece sequence [{id,sign}] into a placed, checked layout, or {fail:reason}. */
 function finalizePieces(input, cx, meta) {

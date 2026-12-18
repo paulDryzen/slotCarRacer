@@ -6,6 +6,8 @@ from datetime import datetime
 from statistics import median, quantiles
 
 MIN_LAP_MS = 1500
+MIN_SECTOR_MS = 300
+MAX_CHECKS = 2  # Check Lanes that are timed: the laps table has room for three sectors
 FINISH_GRACE_S = 30
 FUEL_LOW = 3
 FALSE_START_WAIT = 30  # seconds after a false start until the next countdown
@@ -64,6 +66,8 @@ class Engine:
         self._finish_deadline = None
         self._grid = []  # the entries as handed to start_race, for a restart
         self._restart_at = None
+        self._checks = {}  # Check Lane sensor group -> [sum, count] of ms after the line
+        self.sector_best = {}  # sector index -> fastest time of the race
 
     @property
     def busy(self) -> bool:
@@ -92,6 +96,7 @@ class Engine:
                 "crash": False, "pitted": False, "interrupted": False, "crash_count": 0,
                 "pit_stops": 0, "in_pit": False, "fuel_level": 15, "fuel_warned": False,
                 "finished": False, "best": None, "lap_started": None, "marks": [],
+                "sec_now": {}, "sec_prev": {}, "sec_best": {}, "mark": 0, "mark_at": None,
             }
             for e in self._grid
         }
@@ -99,6 +104,7 @@ class Engine:
         self._presses, self._last_press = 0, 0.0
         self._paused_at, self._finish_deadline, self._last_timer = None, None, None
         self._restart_at = None
+        self._checks, self.sector_best = {}, {}
         self.commands.append(("reset",))
         self.dirty = True
 
@@ -268,10 +274,11 @@ class Engine:
         if self.phase not in ("running", "finishing") or not e or e["finished"]:
             return
         if timer.sector != 1:
-            e["sectors"][timer.sector] = timer.timestamp
+            self._on_check(e, timer, now)
             return
         if e["last_ts"] is None:  # first crossing after the start begins lap 1
             e["last_ts"], e["lap_started"] = timer.timestamp, now
+            e.update(sectors={}, mark=0, mark_at=now)
             e["marks"].append(timer.timestamp)
             return
         ms = timer.timestamp - e["last_ts"]
@@ -285,13 +292,13 @@ class Engine:
             self._add_incident(e, "timeout")
         valid = not e["crash"] and not excused
 
-        marks = [e["last_ts"], e["sectors"].get(2), e["sectors"].get(3), timer.timestamp]
+        checks = self.check_order()
         splits = [None, None, None]
-        if marks[1]:
-            splits[0] = marks[1] - marks[0]
-            splits[1] = (marks[2] or marks[3]) - marks[1]
-            if marks[2]:
-                splits[2] = marks[3] - marks[2]
+        if checks:
+            marks = [e["last_ts"], *(e["sectors"].get(g) for g in checks), timer.timestamp]
+            for k in range(len(marks) - 1):
+                if marks[k] is not None and marks[k + 1] is not None:
+                    splits[k] = marks[k + 1] - marks[k]
 
         race_best = min((x["best"] for x in self.entries.values() if x["best"]), default=None)
         e["laps"].append({
@@ -299,13 +306,18 @@ class Engine:
             "sector2_ms": splits[1], "sector3_ms": splits[2], "fuel_level": e["fuel_level"],
             "is_valid": valid, "had_crash": e["crash"], "timestamp": datetime.now(),
         })
+        best_lap = False
         if valid and (e["best"] is None or ms < e["best"]):
             e["best"] = ms
             if race_best is not None and ms < race_best:
+                best_lap = True
                 self.emit("best_lap", driver=e.get("say", e["name"]), car=e["car"], ms=ms)
+        if checks and splits[len(checks)] is not None:  # the last sector ends on the line
+            self._sector_done(e, len(checks), splits[len(checks)], announce=not best_lap)
         e["marks"].append(timer.timestamp)
         e.update(last_ts=timer.timestamp, lap_started=now, sectors={}, crash=False,
-                 pitted=e["in_pit"], interrupted=self.paused)
+                 pitted=e["in_pit"], interrupted=self.paused,
+                 sec_prev=e["sec_now"], sec_now={}, mark=0, mark_at=now)
         self.dirty = True
 
         race = self.race
@@ -316,6 +328,59 @@ class Engine:
                 self._begin_finishing(now)
             if all(x["finished"] for x in self.entries.values()):
                 self.finish_race(now)
+
+    # ---- Check Lanes (sector times) -----------------------------------
+
+    def check_order(self) -> list[int]:
+        """Sensor groups of the Check Lanes in driving order, from where they are passed."""
+        return sorted(self._checks, key=lambda g: self._checks[g][0] / self._checks[g][1])[:MAX_CHECKS]
+
+    def sector_count(self) -> int:
+        checks = len(self.check_order())
+        if checks:
+            return checks + 1
+        planned = (self.race or {}).get("sectors", 1)
+        return planned if planned > 1 else 0
+
+    def _on_check(self, e, timer, now):
+        group, ts = timer.sector, timer.timestamp
+        if e["last_ts"] is None or group in e["sectors"] or ts - e["last_ts"] < MIN_SECTOR_MS:
+            return
+        stats = self._checks.setdefault(group, [0, 0])
+        stats[0] += ts - e["last_ts"]
+        stats[1] += 1
+        e["sectors"][group] = ts
+        order = self.check_order()
+        if group not in order:
+            return
+        k = order.index(group)
+        start = e["last_ts"] if k == 0 else e["sectors"].get(order[k - 1])
+        if start is not None and ts - start >= MIN_SECTOR_MS:
+            self._sector_done(e, k, ts - start)
+        e.update(mark=k + 1, mark_at=now)
+        self.dirty = True
+
+    def _sector_done(self, e, k, ms, announce=True):
+        e["sec_now"][k] = ms
+        if ms < e["sec_best"].get(k, float("inf")):
+            e["sec_best"][k] = ms
+        before = self.sector_best.get(k)
+        if before is None or ms < before:
+            self.sector_best[k] = ms
+            if before is not None and announce:
+                self.emit("sector_best", driver=e.get("say", e["name"]), sector=k + 1, ms=ms)
+
+    def _sector_cells(self, e, n):
+        cells = []
+        for k in range(n):
+            now = k in e["sec_now"]
+            ms = e["sec_now"].get(k, e["sec_prev"].get(k))
+            if ms is None:
+                cells.append(None)
+                continue
+            tag = "purple" if ms == self.sector_best.get(k) else "green" if ms == e["sec_best"].get(k) else ""
+            cells.append({"ms": ms, "now": now, "tag": tag})
+        return cells
 
     def _reference_lap(self, entry):
         """Typical lap of this driver, else of the whole field. Needs 3 clean laps."""
@@ -355,15 +420,15 @@ class Engine:
 
     # ---- calibration --------------------------------------------------
 
-    def start_calibration(self, driver: dict, controller: int, cars: list[dict],
-                          track_id: int, laps: int):
+    def start_calibration(self, driver: dict, cars: list[dict], track_id: int, laps: int):
+        """One controller after the other, each with the car coded to it (cars[i]["controller"])."""
         if self.busy:
             raise ValueError("Es läuft schon ein Rennen oder eine Kalibrierung")
         if not cars:
-            raise ValueError("Mindestens ein Auto wählen")
+            raise ValueError("Mindestens einen Regler wählen")
         self.phase, self.race, self.entries = "idle", None, {}
         self.calib = {
-            "driver": driver, "controller": controller, "cars": cars, "track_id": track_id,
+            "driver": driver, "cars": cars, "track_id": track_id,
             "target": laps, "index": 0, "state": "waiting", "laps": [], "last_ts": None,
             "lap_started": None,
         }
@@ -375,7 +440,8 @@ class Engine:
         c = self.calib
         if not c or c["state"] != "waiting":
             return
-        car, address = c["cars"][c["index"]], c["controller"] - 1
+        car = c["cars"][c["index"]]
+        address = car["controller"] - 1
         self.commands.append(("setspeed", address, car["speed"]))
         self.commands.append(("setbrake", address, car["brake"]))
         c.update(state="measuring", laps=[], last_ts=None, lap_started=None)
@@ -383,7 +449,7 @@ class Engine:
 
     def _calib_timer(self, timer, now):
         c = self.calib
-        if c["state"] != "measuring" or timer.address != c["controller"] - 1 or timer.sector != 1:
+        if c["state"] != "measuring" or timer.address != c["cars"][c["index"]]["controller"] - 1 or timer.sector != 1:
             return
         if c["last_ts"] is None:
             c["last_ts"], c["lap_started"] = timer.timestamp, now
@@ -418,7 +484,8 @@ class Engine:
             self.calib = None
             self.emit("calibration_end")
         else:
-            self.emit("calibration_next", car=c["cars"][c["index"]]["car"])
+            nxt = c["cars"][c["index"]]
+            self.emit("calibration_next", car=nxt["car"], controller=nxt["controller"])
         self.dirty = True
 
     def cancel_calibration(self):
@@ -436,12 +503,18 @@ class Engine:
             rows = []
             final = self.phase == "finished"
             order = self.standings(final)
+            sectors = self.sector_count()
             for position, e in enumerate(order):
                 gap = self._gap(order[0], e, final) if position else (None, 0)
                 interval = self._gap(order[position - 1], e, final) if position else (None, 0)
                 counted, struck = score(e)
                 last = e["laps"][-1] if e["laps"] else None
                 valid = [lap["lap_time_ms"] for lap in e["laps"] if lap["is_valid"]]
+                sector_avg = []
+                for k in range(sectors):
+                    times = [lap[f"sector{k + 1}_ms"] for lap in e["laps"] if lap["is_valid"] and lap[f"sector{k + 1}_ms"]]
+                    sector_avg.append(round(sum(times) / len(times)) if times else None)
+                running = not (e["finished"] or self.phase == "finished")
                 rows.append({
                     **{k: e[k] for k in (
                         "controller", "name", "color", "car", "car_id", "speed", "brake", "crash", "crash_count",
@@ -454,20 +527,21 @@ class Engine:
                     "last_ms": last and last["lap_time_ms"],
                     "last_valid": last and last["is_valid"],
                     "avg_ms": round(sum(valid) / len(valid)) if valid else None,
-                    "current_ms": None if e["finished"] or self.phase == "finished"
-                    else running_ms(e["lap_started"]),
+                    "current_ms": running_ms(e["lap_started"]) if running else None,
+                    "sectors": self._sector_cells(e, sectors), "sector_avg": sector_avg,
+                    "mark": e["mark"], "mark_ms": running_ms(e["mark_at"]) if running and sectors else None,
                 })
             race = {
                 "mode": self.race["mode"], "target": self.race["target"], "strike": STRIKE,
                 "track_id": self.race["track_id"], "started_at": self.race["started_at"].isoformat(),
                 "fuel_enabled": self.race["fuel_enabled"], "track_name": self.race["track_name"],
-                "elapsed_ms": int(self.elapsed(now) * 1000), "entries": rows,
+                "elapsed_ms": int(self.elapsed(now) * 1000), "entries": rows, "sectors": sectors,
             }
         calib = None
         if self.calib:
             c = self.calib
             calib = {
-                "driver": c["driver"]["name"], "controller": c["controller"], "state": c["state"],
+                "driver": c["driver"]["name"], "controller": c["cars"][c["index"]]["controller"], "state": c["state"],
                 "index": c["index"], "target": c["target"], "laps": c["laps"],
                 "clean": len(clean_laps(c["laps"])), "cars": c["cars"],
                 "current_ms": running_ms(c["lap_started"]),

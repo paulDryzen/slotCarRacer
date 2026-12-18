@@ -36,6 +36,7 @@ function iconSVG(t) {
     x0 = (40 - len) / 2;
   let extra = '';
   if (t.id === 'cu') extra = `<rect x="${x0+len/2-2}" y="9" width="4" height="12" fill="var(--curb2)"/><rect x="${x0+len/2-2}" y="9" width="2" height="3" fill="var(--slot)"/><rect x="${x0+len/2}" y="12" width="2" height="3" fill="var(--slot)"/><rect x="${x0+len/2-2}" y="15" width="2" height="3" fill="var(--slot)"/><rect x="${x0+len/2}" y="18" width="2" height="3" fill="var(--slot)"/>`;
+  if (t.id === 'cl') extra = `<rect x="${x0+len/2-1}" y="9" width="2" height="12" fill="var(--accent)"/>`; // Slotcar Manager
   if (t.id === 'dw') extra = `<path stroke="var(--accent)" stroke-width="1.4" d="M${x0+8},12.5 L${x0+26},17.5 M${x0+8},17.5 L${x0+26},12.5"/>`;
   if (t.id === 'wl') extra = `<path stroke="var(--accent)" stroke-width="1.4" d="M${x0+8},17.5 L${x0+26},12.5"/>`;
   if (t.id === 'wr') extra = `<path stroke="var(--accent)" stroke-width="1.4" d="M${x0+8},12.5 L${x0+26},17.5"/>`;
@@ -98,7 +99,7 @@ function updateExMeta() {
 
 function updateInvMeta() {
   const inv = state.inv;
-  const units = inv.std + inv.cu + 2 * (inv.dw + inv.wl + inv.wr);
+  const units = inv.std + inv.cu + (inv.cl || 0) + 2 * (inv.dw + inv.wl + inv.wr);
   const deg = TYPES.filter(t => t.kind === 'C').reduce((s, t) => s + t.ang * inv[t.id], 0);
   const total = TYPES.reduce((s, t) => s + inv[t.id], 0);
   $('#invMeta').textContent = total + ' Teile · ' + units + ' D-Einheiten · ' + deg + '° Kurven';
@@ -353,6 +354,17 @@ function drawGroup(g, list, col, lay, elevated, px) {
         g.fillStyle = ((row + c) % 2) ? col.slot : col.curb2;
         g.fill();
       }
+  }
+  // Slotcar Manager: the sensor line of a Check Lane
+  for (const p of list.filter(p => p.id === 'cl')) {
+    const a = pointOn(p, 0.5, HW),
+      b = pointOn(p, 0.5, -HW);
+    g.beginPath();
+    g.moveTo(a.x, a.y);
+    g.lineTo(b.x, b.y);
+    g.lineWidth = 2.2;
+    g.strokeStyle = col.accent;
+    g.stroke();
   }
 }
 

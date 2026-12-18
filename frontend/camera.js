@@ -34,6 +34,7 @@ const camera = (() => {
 
   const frames = []; // replay buffer: {t, blob} JPEG pictures of the camera alone
   let buffering = 0;
+  const trackImage = new Image(); // the planner's drawing of the track, for the test picture
   let lastFrameAt = 0;
   const replays = []; // waiting to be shown
   let replay = null; // being shown
@@ -141,14 +142,21 @@ const camera = (() => {
     for (let y = 0; y < H; y += 40 * k) { sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(W, y); sctx.stroke(); }
     const ring = document.getElementById("ring-path");
     if (ring) {
-      const scale = Math.min(W / 320, H / 180) * 0.8;
+      const [, , vw, vh] = (document.getElementById("ring").getAttribute("viewBox") || "0 0 320 180").split(/\s+/).map(Number);
+      const scale = Math.min(W / vw, H / vh) * 0.8;
       sctx.save();
-      sctx.translate((W - 320 * scale) / 2, (H - 180 * scale) / 2);
+      sctx.translate((W - vw * scale) / 2, (H - vh * scale) / 2);
       sctx.scale(scale, scale);
-      sctx.strokeStyle = "#3a4452";
-      sctx.lineWidth = 16;
-      sctx.lineJoin = "round";
-      sctx.stroke(new Path2D(ring.getAttribute("d")));
+      const href = ring.classList.contains("on-plan") && document.getElementById("ring-img").getAttribute("href");
+      if (href) {
+        if (trackImage.src !== href) trackImage.src = href;
+        if (trackImage.complete) sctx.drawImage(trackImage, 0, 0, vw, vh);
+      } else {
+        sctx.strokeStyle = "#3a4452";
+        sctx.lineWidth = 16;
+        sctx.lineJoin = "round";
+        sctx.stroke(new Path2D(ring.getAttribute("d")));
+      }
       for (const dot of document.querySelectorAll("[data-dot]")) {
         const m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(dot.getAttribute("transform") || "");
         if (!m) continue;

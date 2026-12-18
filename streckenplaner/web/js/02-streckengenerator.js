@@ -92,14 +92,15 @@ function genCurves(rng, cx) {
     const own = cx.own ? Object.fromEntries(ctypes.map(c => [c.id, cx.own[c.id] || 0])) : null;
     // Slotcar Manager: "free" = a random bend sequence that may cross itself (bridges, knots, chains of loops)
     const free = !cx.flat && budget >= 480 && rng() < (cx.complex ? 0.7 : cx.cut ? 0.3 : 0.25);
-    const fig8 = !free && !cx.flat && budget >= 420 && rng() < (cx.cut ? 0.2 : 0.33);
+    // Slotcar Manager: equal lanes need as many left as right bends, i.e. a figure eight
+    const fig8 = !free && !cx.flat && budget >= 420 && rng() < (cx.even ? 0.75 : cx.cut ? 0.2 : 0.33);
     const lt = !free && !fig8 && !!cx.cut && budget >= 540 && rng() < 0.75; // L-shaped loop: left bends and one or two right bends
     const sym = !free && !fig8 && !lt && rng() < 0.4;
     let bends = [];
     let freeFig8 = false;
     if (free) {
       // 0: figure-eight family, 360: loop with wiggles, 720: loop with an inner loop (crosses itself)
-      const sum = budget >= 720 && rng() < 0.3 ? 720 : rng() < 0.4 ? 0 : 360;
+      const sum = cx.even && rng() < 0.85 ? 0 : budget >= 720 && rng() < 0.3 ? 720 : rng() < 0.4 ? 0 : 360;
       freeFig8 = sum === 0;
       const n = sum === 720 ? ri(rng, 3, 6) : ri(rng, 4, cx.complex ? 8 : 6);
       let signed = 0,
@@ -262,9 +263,9 @@ function anneal(rng, seq, cx) {
 
   const cnt = new Int16Array(n * NT),
     L = new Float64Array(n);
-  const avail = [cx.inv.std + cx.inv.cu + (cx.inv.x || 0), cx.inv.third, cx.inv.quarter, cx.inv.dw + cx.inv.wl + cx.inv.wr];
+  const avail = [cx.inv.std + cx.inv.cu + (cx.inv.x || 0) + (cx.inv.cl || 0), cx.inv.third, cx.inv.quarter, cx.inv.dw + cx.inv.wl + cx.inv.wr];
   const wTotal = cx.own ? Math.min(avail[3], cx.own.dw + cx.own.wl + cx.own.wr) : avail[3]; // "all switches" means the own ones
-  const ownS = cx.own ? [cx.own.std + cx.own.cu + (cx.own.x || 0), cx.own.third, cx.own.quarter, cx.own.dw + cx.own.wl + cx.own.wr] : null,
+  const ownS = cx.own ? [cx.own.std + cx.own.cu + (cx.own.x || 0) + (cx.own.cl || 0), cx.own.third, cx.own.quarter, cx.own.dw + cx.own.wl + cx.own.wr] : null,
     avail0 = avail.slice();
   const C = cutGeo(cx.W, cx.D, cx.cut),
     NP = px.length,
